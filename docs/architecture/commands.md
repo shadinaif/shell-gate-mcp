@@ -1,0 +1,267 @@
+# Commands
+
+A command is a folder. The server's code never lists commands: it reads them from disk, so adding a command means adding a folder, with no code change and no restart.
+
+A command can run anything the user it runs as can run on its target: a server reached over SSH, or the laptop itself, as described in [targets.md](targets.md). The examples here use `lxc` only as examples: real command packs live in their own repositories, not in this one.
+
+## Names and layout
+
+A command's name is a dotted path, such as `lxd.restart-instance` or `lxd.snapshots.create`:
+
+- **The first part is the namespace:** the command pack the command belongs to, such as `lxd`.
+- **Every part in between is a group:** a folder that organises commands inside the namespace.
+- **The last part is the command itself.**
+- **The name maps one-to-one to folders:** `lxd.snapshots.create` lives in `commands/lxd/snapshots/create/`.
+
+```
+commands/
+└── lxd/                          ← namespace
+    ├── pack.yaml                 ← the command pack's metadata
+    ├── _helpers/                 ← shared Python code for this namespace's validators, never a command
+    ├── list-instances/
+    │   └── command.yaml          ← lxd.list-instances
+    ├── restart-instance/
+    │   ├── command.yaml          ← lxd.restart-instance
+    │   └── validate_args.py
+    ├── apt-upgrade/
+    │   ├── command.yaml          ← lxd.apt-upgrade
+    │   ├── run.sh
+    │   └── validate_args.py
+    └── snapshots/                ← group
+        └── create/
+            └── command.yaml      ← lxd.snapshots.create
+```
+
+### Name rules
+
+- **Every command has a namespace,** so a name has at least one dot. `restart-instance` on its own is refused.
+- **A dot is never the first or the last character.**
+- **No two dots in a row:** `..` is refused.
+- **No dot as the second character when the first is `_`:** `_.` is refused.
+- **Every part starts with a lowercase letter** and contains only lowercase letters, digits and hyphens. A command name therefore never starts with `_`.
+
+Together these make the pattern `^[a-z][a-z0-9-]*(\.[a-z][a-z0-9-]*)+$`. A name that matches it also meets the three dot rules, but the loader checks each rule on its own anyway, so a bad name fails with the exact rule it broke.
+
+### Folder rules
+
+- **A folder is either a command or a group, never both.** A command folder holds a `command.yaml`; a group folder holds only other folders. A folder with both is refused at startup.
+- **A namespace folder holds its `pack.yaml`,** its `_helpers/` if it has one, and folders. No other files.
+- **Folders starting with `_` are never commands, groups or namespaces.** They are skipped when listing commands, and the name rules make them impossible to run.
+- **`_helpers/` lives only at the root of a namespace,** such as `commands/lxd/_helpers/`. A `_helpers/` anywhere else is refused at startup. See [validation.md](validation.md).
+
+## Command packs
+
+Every namespace is a command pack: a self-contained folder that can be shared and installed as a whole. Copying `commands/lxd/` to another laptop brings every `lxd.*` command, its scripts, validators and helpers.
+
+### `pack.yaml`
+
+```yaml
+name: lxd
+version: 0.1.0
+description: Manage LXD instances and snapshots.
+authors: [Shadi Naif]
+license: Apache-2.0
+homepage: https://github.com/example/lxd-pack
+```
+
+| Field | Rule |
+|---|---|
+| `name` | Required. Must equal the namespace folder's name. |
+| `version` | Required. A semantic version, such as `0.1.0`. |
+| `description` | Required. What the pack is for, in one line of at most 120 characters, as `list_packs()` shows it. |
+| `authors` | Required. A list of names. |
+| `license` | Required. An SPDX license identifier, such as `Apache-2.0`. |
+| `homepage` | Optional. Where the pack comes from. |
+
+Any other field is refused, and so is a namespace without a `pack.yaml`.
+
+### Installing a pack
+
+Packs are installed, updated and removed with `shell-gate pack ...`, run by a person on the laptop. **The agent never gets a tool for this:** no MCP tool can install, update or remove a pack.
+
+**Sources.** A pack comes from a git repository at a fixed version, optionally from a subfolder, or from a local path:
+
+```
+shell-gate pack install https://github.com/example/packs@v0.1.0#lxd
+shell-gate pack install git@github.com:acme/docker-pack.git@3f2a9c1e...
+shell-gate pack install ./my-packs/backup
+```
+
+- **Only a tag or a commit.** A branch name is refused, because a branch moves and the same install would give different code on different days: `'main' is a branch; use a tag or a commit`.
+- **A tag is resolved to its commit,** and the commit is what gets recorded.
+- **A local path is copied into `commands/`** and marked as local.
+
+**The lock file.** `commands/packs.lock` records every installed pack:
+
+```yaml
+lxd:
+  source: https://github.com/example/packs#lxd
+  ref: v0.1.0
+  commit: 9b1c4e7f...
+  version: 0.1.0
+  hash: sha256:51d0...
+backup:
+  source: local:./my-packs/backup
+  version: 0.2.0
+  local: true
+```
+
+- Every pack in `commands/` has an entry, and every entry has a pack.
+- A pack installed from git must match its `hash`, or the server refuses to start. That catches any edit made to an installed pack by hand.
+- A local pack is marked `local: true` and has no hash to match, so its author can work on it in place without locking it again after every edit.
+- The root of `commands/` holds only namespace folders and `packs.lock`.
+
+**Reviewing.** Installing and updating both show what is about to arrive before anything changes, and wait for a yes:
+
+```
+lxd 0.1.0 -> 0.2.0
+  + new command    lxd.snapshots.restore   execution: manual
+  ~ now automatic  lxd.restart-instance    manual -> auto    (!)
+  ~ overridden     lxd.snapshots.create    pack: auto -> manual, your override keeps auto
+  ~ script changed lxd.apt-upgrade/run.sh
+  ~ validator      lxd.restart-instance/validate_args.py
+Show full diff? [Y/n]
+Install lxd 0.2.0? [y/N]
+```
+
+- The new version is fetched into a staging folder first. Nothing in `commands/` changes until the person says yes.
+- The summary lists what matters for safety: new and removed commands, execution changes (a command that becomes `auto` is marked), every local override that now changes what the pack's author chose, and changed scripts, validators and helpers. The full diff follows.
+- **A first install is reviewed too.** It has no earlier version to compare with, so it lists every command with its execution, marking the `auto` ones because they run without a human, and every file can be shown in full before the yes.
+- On a yes, the staged folder replaces the old one in a single step, and the lock file is updated. A running server never sees half a pack.
+
+**Same name.** Installing a pack whose name is already taken is refused, and the refusal names the installed pack that holds the name. An installed pack is never overwritten by a different one. Installing a pack under another name is on the [roadmap](../roadmap/install-under-another-name.md); until then, having both means forking one pack and changing its name.
+
+**Removing and listing.**
+
+- **`shell-gate pack remove <name>`** lists every command that will no longer exist and waits for a yes. It then removes the pack's folder and its lock entry in one step, so the two never disagree. Deleting a pack folder by hand leaves its lock entry behind, and the server refuses to start.
+- **A pack that a local override still names cannot be removed.** The override would name something that no longer exists, and the server would refuse to start. `pack remove` refuses first and names every override to delete:
+
+  ```
+  Cannot remove lxd: local overrides still name it.
+    lxd.apt-upgrade         disabled
+    lxd.restart-instance    manual
+  Delete these overrides from the local configuration, then run pack remove again.
+  ```
+- **`shell-gate pack list`** changes nothing. It shows each installed pack's name, version and source, with its tag or `local`, and whether its files still match the hash in `packs.lock`, so a hand edit shows up before the server refuses to start.
+
+Installing a pack means trusting its author: its scripts run with the full rights of the user they run as, on every target its commands may use. The review step is where that trust is given, one version at a time.
+
+## Local overrides
+
+The engineer can change how a pack's commands run on this laptop without editing the pack's files, through `command_overrides` in the instance's configuration file. `command_overrides` holds one sub-section per kind of override: `execution`, below, and `targets`, described in [targets.md](targets.md#who-may-run-where-groups). Others can be added later.
+
+```yaml
+command_overrides:
+  execution:
+    packs:
+      backup: manual                    # every command in backup waits for a person
+    commands:
+      backup.list-snapshots: auto       # except this one
+      lxd.restart-instance: manual
+      lxd.apt-upgrade: disabled
+```
+
+- **Three values:** `manual` waits for a person to approve it, `auto` runs as soon as the agent asks, and `disabled` never runs.
+- **An override replaces, in both directions.** A command's entry beats its pack's, and the pack's beats the `execution` in each `command.yaml`, the same order as in `targets`. The engineer can switch a `manual` command to `auto` as well as the other way round: it is their laptop, and the configuration file lives where the agent can never write.
+- **`disabled` exists only as an override.** A pack never ships a disabled command: a command that must never run simply does not exist.
+- **Every override is visible.** `list_commands()` shows each command's effective execution, the audit log records it and whether an override set it, and `pack update` lists every override that changes what the new version's author chose.
+- **A disabled command stays in `list_commands()`,** marked as disabled by local configuration, and `run_command` refuses it with that reason rather than saying it does not exist.
+
+Both sub-sections follow the same order: a command's entry beats its pack's, and the pack's beats the default.
+
+The local configuration is the instance's configuration file, described in [configuration.md](configuration.md).
+
+## `command.yaml`
+
+```yaml
+description: Restart an LXD instance.
+execution: auto
+timeout_s: 120
+args:
+  type: object
+  additionalProperties: false
+  required: [instance]
+  properties:
+    instance:
+      type: string
+      pattern: '^[a-z][a-z0-9-]{0,62}$'
+      description: Instance name, as shown by lxd.list-instances.
+exec: [lxc, restart, '{instance}']
+validate: validate_args.py
+```
+
+| Field | Rule |
+|---|---|
+| `description` | Required. What the agent sees in `list_commands()`, in one line of at most 120 characters. Longer guidance goes in the arguments' descriptions. |
+| `execution` | Required. `auto` runs as soon as the agent asks; `manual` waits for a person to approve it. The engineer can change it locally, as described in [Local overrides](#local-overrides). |
+| `timeout_s` | Optional. After this many seconds of running the job is killed and ends as `timed_out`. Time spent waiting for approval does not count. When it is left out, the instance's default applies, as described in [configuration.md](configuration.md#defaults). Required for an `immediate` command. |
+| `response` | Optional. `async`, the default, answers `run_command` with a job id once the job ends or `wait_s` passes, 5 seconds unless the agent says otherwise; `immediate` waits for the job to end and answers with its output. See [mcp-interface.md](mcp-interface.md#quick-commands-response-immediate). |
+| `args` | Required. A JSON Schema for the arguments, with `additionalProperties: false` at every level. The loader refuses a schema that lacks it anywhere. |
+| `exec` | A single command, as a list. Exactly one of `exec` and `script` is required. |
+| `script` | The file name of a script, for multi-step commands. Exactly one of `exec` and `script` is required. |
+| `validate` | Optional. The file name of the command's argument validator, described in [validation.md](validation.md). |
+
+The example sets `timeout_s` because restarting an instance should never take the default's time; a command that is fine with the default leaves it out.
+
+A pack has no way to ship a command that never runs: a command that must never run simply does not exist.
+
+### The files a command uses
+
+- **`command.yaml` names every file the command uses:** its script in `script`, its validator in `validate`. Nothing is found by a fixed file name, so `command.yaml` alone tells what a command runs and what checks it.
+- **The names are free,** such as `script: upgrade.sh` or `validate: check_instance.py`. Each must be a plain file name inside the command's own folder; a path such as `../other/run.sh` is refused.
+- **A named file that does not exist stops startup:** `validate_args.py named in command.yaml does not exist`. A missing validator can never leave a command running unchecked.
+- **A command folder holds only `command.yaml` and the files it names.** Any other file stops startup, so a stray or misspelled file, such as a validator copied into the wrong folder, cannot sit there unnoticed.
+
+## `exec`: one command
+
+`exec` lists the command and its arguments as separate elements. A placeholder such as `'{instance}'` is replaced by the validated argument of that name.
+
+- **A placeholder fills a whole element, never part of one.** `'{instance}'` is allowed, `'{instance}.backup'` is not. Anything more complex goes in a script.
+- **Every placeholder must name an argument that the schema defines.** The loader checks this.
+
+### The SSH trap
+
+This applies to SSH targets. On a `self` target the list runs directly, with no shell in between.
+
+SSH does not pass a list of arguments to the server. It joins them into one string, and the server's shell parses that string again. An argument such as `web; rm -rf /` would become two commands on the server. Two guards stop this:
+
+1. **Strict patterns in the schemas,** so dangerous characters never pass validation.
+2. **Every element is quoted with `shlex.quote`** before it goes into the SSH command, in case a pattern is ever too loose.
+
+## Scripts: several steps
+
+A script is for commands that need more than one `lxc` call, or a bit of logic:
+
+```bash
+set -euo pipefail
+
+lxc snapshot "$ARG_INSTANCE" "pre-upgrade-$(date +%Y%m%d-%H%M)"
+lxc exec "$ARG_INSTANCE" -- apt-get update
+lxc exec "$ARG_INSTANCE" -- apt-get -y upgrade
+```
+
+**How it runs.** Nothing is installed on the server. The layer reads the script on the laptop and sends it over SSH to the server's `bash` on standard input:
+
+```
+ssh <server> "ARG_INSTANCE='web' bash -s" < commands/lxd/apt-upgrade/run.sh
+```
+
+On a `self` target, the script runs with the laptop's own `bash`, as the target's `run_as` user, with the same `ARG_` variables.
+
+**Rules:**
+
+- **Arguments arrive as named environment variables:** `ARG_` plus the argument's name in uppercase, so `{"instance": "web"}` becomes `ARG_INSTANCE`. The prefix stops an argument from overwriting variables like `PATH`. Values are quoted with `shlex.quote` before they go into the SSH command.
+- **Inside the script, every variable is double-quoted:** `"$ARG_INSTANCE"`, never `$ARG_INSTANCE`.
+- **Every script starts with `set -euo pipefail`,** so the first failed step stops it. Without it, a failed snapshot would still go on to the upgrade.
+- **The script's output streams into the job's output, and its exit code becomes the job's exit code.**
+- **Scripts always run with `bash`.** Other interpreters wait until one is needed.
+- **The script is named in `command.yaml`,** as a plain file name inside the command's own folder, as described in [The files a command uses](#the-files-a-command-uses).
+
+**Trust.** A script runs with the SSH user's full rights on the server, so scripts are trusted code: written and reviewed by a human, living on the laptop where the agent cannot edit them. The agent only chooses which command to run and supplies its arguments, and those are validated first.
+
+## What a command prints
+
+Everything a command prints reaches the agent through answers of at most 32 KB, with lines over 4 KB cut, as described in [mcp-interface.md](mcp-interface.md#how-much-one-answer-holds). A command's author shapes its output for that:
+
+- **One record per line,** such as `lxc list --format csv`, or a `jq` step in a script, rather than one JSON document on a single line. A line over 32 KB can never be read whole through the gate.
+- **Only what the agent needs.** Every line the agent reads stays in its context, so a quieter command, such as `apt-get -q`, costs it less on every later turn.

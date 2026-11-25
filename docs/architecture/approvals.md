@@ -1,0 +1,112 @@
+# Approvals
+
+A command with `execution: manual` never runs on the agent's word alone. `run_command` answers `pending`, the job waits in `pending_approval`, and it runs only after a person approves it.
+
+## Where an approval comes from
+
+**An approval never passes through anything an agent controls.** It comes from the laptop, or from a channel the agent's VM cannot reach.
+
+- **Not through the MCP client.** MCP lets a client ask its user a question, but the client runs in the VM, where the agent works, so a "yes" from there cannot be trusted.
+- **Not through another AI agent,** such as an assistant that reads chat messages and acts on replies. A command's arguments could carry text written to fool it, and a misread reply would become an approval nobody gave. An approval is a button pressed by a person, with nothing in between that decides for itself.
+
+## Commands on the laptop
+
+These always exist, whichever channels are turned on:
+
+```
+shell-gate pending              # the jobs waiting for a decision
+shell-gate approve j-123
+shell-gate reject j-123
+```
+
+## Channels
+
+A channel brings each approval request to wherever the person is, and their answer back, so nothing waits unnoticed while nobody looks at the laptop.
+
+- **Built in.** Channels are part of shell-gate-mcp's own code and are reviewed with it. They are never installed like packs: a channel runs inside the layer, on the approval path, and holds a token, so it is the most sensitive code in the system.
+- **Optional extras.** Each channel's libraries are installed only when wanted, such as `uv tool install 'shell-gate-mcp[telegram]'`, as described in [project-setup.md](project-setup.md#installing).
+- **Turned on in the instance configuration,** with its token and the people allowed to answer.
+- **Outgoing connections only.** A channel connects out from the laptop to its service; nothing on the internet ever connects to the laptop.
+- **The layer decides, not the channel.** A channel only carries messages. The layer checks every answer: that it is for a job that is waiting, that its button has not been used before, and that it comes from an allowed person. Anything else is ignored, and the person who pressed the button is told why.
+- **Every channel and the laptop commands stay in step.** A job can be decided once, wherever the first answer comes from. Every message about it is then edited to show who decided, where, and when.
+- **Every request shows the exact command, arguments and target** that will run.
+- **Pluggable.** Each channel is an adapter behind one interface, so adding another app never changes the core.
+
+### In the first release
+
+| Channel | How it connects | Who may answer |
+|---|---|---|
+| **Telegram** | A bot, through long polling | Only the configured users, in the configured chat |
+| **Slack** | A Slack app, through Socket Mode | Only the configured users, in the configured channel |
+
+Both show **Approve** and **Reject** buttons on each request, and each button works once, for one job.
+
+**The risk accepted:** whoever controls an allowed Telegram or Slack account can approve commands. Two-step verification on those accounts covers most of it.
+
+Other apps, and channels written by others, are on the [roadmap](../roadmap/more-approval-channels.md).
+
+### In the configuration
+
+Channels are set in the instance's configuration file, described in [configuration.md](configuration.md):
+
+```yaml
+approvals:
+  expire_after_min: 30          # optional; 30 when left out
+  channels:
+    telegram:
+      bot_token: 123456:ABC...
+      chat_id: 987654321
+      allowed_users: [123456789]
+    slack:
+      bot_token: xoxb-...
+      app_token: xapp-...       # Socket Mode needs this second token
+      channel: C0123ABCD
+      allowed_users: [U0123ABCD]
+```
+
+- **A channel is used when it is listed,** and not used when it is not; there is no switch to turn a listed channel off. The laptop commands need no configuration and are always there.
+- **People are listed by their numeric ID, never by username.** A Telegram username can be changed or given up and then claimed by someone else, and a Slack display name is not unique, so an answer from a stranger could count as an approval. An ID never changes and is never reused.
+- **`allowed_users` is required and cannot be empty,** so a channel never turns on with nobody to answer, or with everybody.
+- **Finding an ID:** the layer logs the ID of anyone who answers without being allowed, so a person can message the bot once and copy their ID from the log. The docs show the steps for each app.
+- **A listed channel whose extra is not installed stops startup,** naming the install command that adds it.
+
+## While a job waits
+
+- **`run_command` answers at once,** with `decision: pending` and a reason that says where the request went, such as `waiting for approval on Telegram, Slack or the laptop`.
+- **`wait_job` returns `pending_approval` while nobody has decided,** so the agent knows the job is still waiting rather than lost. Like any `wait_job`, it blocks until the job ends or its own timeout passes; a rejected or expired request has ended.
+- **The agent can keep working.** Every job is independent: other commands run as usual, and other manual commands wait side by side.
+- **The agent can withdraw its request** with `cancel_job`. The job ends as `cancelled`, every channel's message about it is edited to say it was withdrawn by the agent, and its buttons stop working.
+- **A command's `timeout_s` starts when it begins running,** never while it waits for approval.
+
+## Rejection and expiry
+
+A request that is not approved ends in one of two states of its own:
+
+| State | When | What the agent gets |
+|---|---|---|
+| `rejected` | A person rejected it | Who rejected it, through which channel, and their reason if they gave one |
+| `expired` | Nobody decided in time | The limit that was reached |
+
+- **A rejection can carry a reason,** such as `shell-gate reject j-123 --reason "not during business hours"`, a reply in Telegram, or a text box in Slack. The agent sees it, so it knows why and does not simply ask again.
+- **Every request expires,** 30 minutes after it was made by default, changed with `expire_after_min`. An approval given hours later would approve a request made when the target server was in a different state.
+- **An expired request is dead everywhere.** Every channel's message about it is edited to say it expired, and its buttons stop working.
+- **Asking again means a new job.** After a rejection or an expiry the agent can call `run_command` again, which makes a new job and a new request. An old button never comes back to life.
+
+## In the audit log
+
+Every step of a job is its own line in the audit log, and every line carries the job id. This is how `shell-gate log --job j-0142` shows them; the file itself holds the same events as JSON Lines, as described in [mcp-interface.md](mcp-interface.md#reading-the-audit-log):
+
+```
+10:02:11  j-0142  requested   lxd.apt-upgrade {instance: web}  target: lxd-host  execution: manual
+10:02:12  j-0142  sent        telegram, slack
+10:07:40  j-0142  ignored     telegram  user 99812 (not allowed)
+10:08:03  j-0142  approved    slack  U04ABC (Shadi Naif)
+10:08:03  j-0142  running
+10:09:15  j-0142  succeeded   exit 0
+```
+
+- **Every decision records who, when and where:** the Telegram or Slack user's id and name, or the laptop user for `shell-gate approve` and `shell-gate reject`, with the reason given for a rejection.
+- **Withdrawals and expiries are logged** like decisions.
+- **Ignored answers are logged too:** a button pressed on a job already decided, or an answer from someone not allowed. Someone pressing buttons they should not have is exactly what the log is for.
+- **A failed delivery is logged loudly.** If a channel cannot be reached, the log says so, and the request still waits on the other channels and on the laptop.
+- **The job's `result.json` repeats the decision,** so one job folder tells the whole story.
