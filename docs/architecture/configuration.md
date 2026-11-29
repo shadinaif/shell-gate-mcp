@@ -1,0 +1,113 @@
+# Instance configuration
+
+An instance is one running MCP server with its own configuration. The configuration holds everything that belongs to this laptop and not to a pack: the targets, the `listen` section, the approval channels and the local overrides.
+
+## Where it lives
+
+- **One YAML file, `~/.config/shell-gate/config.yaml`.** It follows `XDG_CONFIG_HOME` when that is set. The path is the same on Linux and macOS, as described in [Same paths on Linux and macOS](#same-paths-on-linux-and-macos). YAML, because everything else the engineer writes by hand is YAML too: `command.yaml`, `pack.yaml` and the examples throughout these docs.
+- **`shell-gate serve --config <path>` uses another file.** One file is one instance, so two instances on one laptop are two files.
+- **Only its owner can read it.** It holds the approval channels' tokens, so startup refuses a file that anyone else can read, as it does for the SSH key files.
+- **It lives outside `commands/` and the job folders,** so nothing installed from a pack can touch it. Startup refuses a configuration file inside either.
+- **Unknown fields are refused,** as everywhere else.
+
+## How YAML is read
+
+Every YAML file the layer reads follows YAML 1.2: `config.yaml`, `tokens.yaml`, `command.yaml`, `pack.yaml`, `packs.lock` and the helpers' usage lists. They are loaded with `ruamel.yaml`'s pure-Python safe loader.
+
+- **Why:** under YAML 1.1, which PyYAML and every loader built on libyaml follow, a bare `off`, `on`, `yes` or `no` becomes a boolean, so a value written as a word arrives as `true` or `false`. Under YAML 1.2 only `true` and `false` are booleans.
+- **Settings take words, not on and off.** Where a setting has a "not used" value, it is the word `disabled`, as in `tls: disabled` and `execution: disabled`, so it reads the same to a person and to the loader.
+- **A boolean where a word is expected is refused,** never guessed at: `tls: false` stops startup with `tls must be disabled or {cert, key}`.
+- **A test pins it:** `tls: disabled` loads as the word, a bare `off` loads as the word `off` and is refused as an unknown value, and `tls: false` is refused. A library update cannot quietly bring the YAML 1.1 rules back.
+
+## Defaults
+
+```yaml
+defaults:
+  timeout_s: 600                # optional; 600 when left out
+  validator_timeout_s: 5        # optional; 5 when left out
+```
+
+| Setting | Built-in value | What it limits |
+|---|---|---|
+| `timeout_s` | 600 seconds | How long a command may run, when its `command.yaml` sets no `timeout_s` of its own |
+| `validator_timeout_s` | 5 seconds | How long an argument validator may run before the request is denied |
+
+- **`timeout_s`** applies to every command whose `command.yaml` does not set its own. A command that needs a different limit sets `timeout_s` itself, and its value wins. Ten minutes covers most commands, and a hung one is killed instead of lingering; a long command, such as an upgrade, says so in its own `command.yaml`.
+- **`validator_timeout_s`** applies to every validator. A validator decides from the arguments and local data only, so it should finish in a fraction of a second; 5 seconds leaves room for a slow moment, and one that reaches it is broken. The engineer can raise it for the whole instance, up to 30 seconds; startup refuses a higher value with `validator_timeout_s must be at most 30`. The agent waits for the validator inside its `run_command` call, so a longer wait would run into the MCP client's own tool-call timeout, the same reason an immediate command is capped at 30 seconds. A validator that needs longer is doing work that belongs in the command itself.
+- **The other limits that belong here** are still being settled in the default limits task in [planning-tasks.md](planning-tasks.md).
+
+## Written by hand only
+
+`config.yaml` is the engineer's file. No `shell-gate` command ever writes to it. What a command needs to save goes in a file of its own, next to `config.yaml`:
+
+```
+~/.config/shell-gate/
+├── config.yaml      ← written by hand only
+├── known_hosts      ← written by shell-gate target add
+├── tokens.yaml      ← written by shell-gate token create and revoke: names and hashes only
+└── keys/            ← written by shell-gate target init and rotate-key: one <target>_ed25519 per SSH target
+```
+
+- **Why:** a command that rewrites YAML loses the engineer's comments and layout, and can clash with an edit open in their editor.
+- **Each of these files and folders can be read only by its owner,** and startup refuses them otherwise, as it does `config.yaml`.
+- **They always sit next to the configuration file in use.** With `--config <path>`, they sit next to that file, so two instances never share keys, host keys or tokens.
+
+## What it holds
+
+| Section | Described in |
+|---|---|
+| `listen` | [topology.md](topology.md#network-rules) |
+| `targets`, `target_groups`, `default_target`, `default_group` | [targets.md](targets.md) |
+| `approvals` | [approvals.md](approvals.md#in-the-configuration) |
+| `defaults` | [Defaults](#defaults), below |
+| `storage` | [Storage](#storage), below |
+| `command_overrides`: `execution` and `targets` | [commands.md](commands.md#local-overrides) and [targets.md](targets.md#who-may-run-where-groups) |
+
+Startup checks every section, as listed in [failure-handling.md](failure-handling.md#at-startup-refuse-to-start).
+
+## Storage
+
+The job folders and the audit log live apart from the configuration, in `~/.local/state/shell-gate/`, following `XDG_STATE_HOME` when that is set:
+
+```
+~/.local/state/shell-gate/
+├── audit.log
+└── jobs/
+    └── j-0142/      request.json, output.jsonl, result.json
+```
+
+```yaml
+storage:
+  dir: ~/.local/state/shell-gate-staging    # required with any configuration file but the default
+  keep_jobs_days: 30                        # optional; 30 when left out
+```
+
+- **Apart from `config.yaml`,** because settings and keys stay small and are edited and backed up by hand, while job output grows without limit.
+- **A second instance must say where its storage goes.** A configuration file other than the default must set `storage.dir`, and startup refuses it otherwise, so two instances never write into one audit log by accident.
+- **One server per folder.** A running server holds a lock on its storage folder, and a second server started on the same folder stops at once: `another shell-gate server is using ~/.local/state/shell-gate`.
+- **Only its owner can read it,** like the configuration, because job output can hold anything a command printed.
+
+### Cleaning up job folders
+
+- **Finished job folders are kept for 30 days,** or `keep_jobs_days`. That is long enough to look back at last month's work, and short enough that a chatty command does not fill the disk.
+- **The server cleans up by itself,** at startup and once a day, so nothing has to be scheduled.
+- **Only finished jobs are removed.** A job that is running or waiting for approval is never touched, however old.
+- **Every clean-up is written to the audit log,** with how many folders were removed.
+- **The audit log keeps every job's record** after its folder is gone: who asked, what ran, where, and how it ended. Only the full output goes.
+
+### The audit log is only ever appended to
+
+- **The layer never touches the audit log except to add a new entry.** It never deletes, shortens, rewrites or rotates it. A layer that could trim its own log could be made to forget.
+- **Rotation is left to the system's own tool,** such as `logrotate` on Linux or `newsyslog` on macOS. These docs do not cover setting one up.
+- **Any rotation that renames the file works, with no setup.** The layer opens `audit.log`, appends the entry and closes it again for every event, so after a rename the next event starts a fresh `audit.log`, and no entry goes into a file that was just moved away.
+- **A rotation that copies the file and then empties it,** such as `logrotate`'s `copytruncate`, can lose an entry written in between, and the docs warn against it.
+- **"No log, no run" still holds:** if an entry cannot be written, the request is refused.
+
+## Same paths on Linux and macOS
+
+Both systems use `~/.config/shell-gate/` and `~/.local/state/shell-gate/`, rather than macOS's own `~/Library/Application Support/`.
+
+- **One set of docs and commands:** every example, setup step and message is the same on both systems.
+- **Command-line tools on macOS commonly do the same,** such as `gh`.
+- **No space in any path,** which `Application Support` would force every hand-typed path, `ssh -i` line and script to quote.
+- **The layer works these paths out itself,** with no library for each system's places. A Windows port would choose its own.

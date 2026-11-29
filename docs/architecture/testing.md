@@ -1,0 +1,57 @@
+# Testing
+
+## Without a real target
+
+The layer sends every command through one runner per protocol. Tests check it at two levels.
+
+### A fake runner, for the unit tests
+
+In unit tests, a fake runner takes the real one's place and records exactly what would have been sent: the full `ssh` command line with every forced option, the quoted arguments, and the script on standard input. The tests assert on that record, for example:
+
+- Every element is quoted, so `web; rm -rf /` arrives as one harmless argument.
+- `-F none` is there unless the target sets `ssh_config_host`, and `IdentitiesOnly=yes` always is.
+- A script arrives with its `ARG_` variables and nothing else.
+
+They are fast, need no network, and run on Linux and macOS alike.
+
+### A real OpenSSH server in a container, for the integration tests
+
+A throwaway OpenSSH server in a container, with a `shellgate` user, a `restrict,from=` key and a known host key, shows that real SSH behaves as the fake runner assumes:
+
+- A changed host key is refused before anything runs.
+- A key used from the wrong address is refused.
+- A dropped connection ends the job as `lost`.
+- A script really runs through `bash -s`.
+
+These run on Linux CI. The container is only test equipment, never a way of running the layer.
+
+## The test packs
+
+Real packs live in their own repositories, so the engine's tests bring their own, under `tests/fixtures/`.
+
+- **One sample pack uses every feature once:** an `exec` command, a script, a validator with a helper and its usage list, an `immediate` command and a `manual` one. Every startup and runtime check has a real command to run against.
+- **Its commands are harmless,** such as `echo` and `true`. It is never installed anywhere and never published, so nobody mistakes it for a real pack.
+- **A set of packs is broken in exactly one way each,** one for every startup check, such as a `command.yaml` naming a missing validator, a schema without `additionalProperties: false`, or a helper whose usage list leaves a command out. Each test asserts that startup refuses it with that check's exact message.
+- **One pack has several problems at once,** and its test asserts that startup reports every one of them, not only the first.
+
+### Sizes of the guidance
+
+- **A unit test measures the server's MCP `instructions` and every tool description** and fails when the instructions pass 2,000 characters or a tool description passes 600. The guidance is paid for on every turn of every session, as described in [mcp-interface.md](mcp-interface.md#guidance-for-the-agent), so it may grow only by changing the limit on purpose.
+- **The same test checks the descriptions in the test packs:** a pack's and a command's `description` is one line of at most 120 characters.
+
+## When each test runs
+
+| When | What | Where |
+|---|---|---|
+| Every change | Unit tests | CI, on Linux and macOS |
+| Every change | Integration tests against the OpenSSH container | CI, on Linux |
+| Before each release | An end-to-end check driven by a scripted MCP client | On Linux and on a real Mac, each with a VM |
+| Before each release | A few agent scenarios | By hand, on one system |
+
+### The end-to-end check
+
+A scripted MCP client, with no AI in it, runs from the VM against a real server: it connects with a token, lists commands, runs an immediate and an async command, has one approved with `shell-gate approve` and one rejected, meets a denial, and uses both an SSH target and a `self` target. It passes or fails the same way every time, so it is the release gate.
+
+### Agent scenarios
+
+A real agent is given a few tasks, such as "restart the web instance", and a person checks how it behaves: that it waits on `pending`, does not retry a denial, and picks the right target. A model's answers vary from run to run, so these are not pass-or-fail tests. They test the guidance, not the gate: what they show improves the server's MCP `instructions`, and the layer's safety never depends on them.

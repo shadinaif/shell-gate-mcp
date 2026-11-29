@@ -1,0 +1,23 @@
+# shell-gate-mcp
+
+**A gate, not a shell: your AI agent runs only the commands you defined, with keys it never sees.**
+
+An MCP server that lets an AI agent run commands on your servers without ever holding SSH access to them. It works with any MCP client, such as Claude Code, Cursor or VS Code.
+
+The agent asks shell-gate-mcp to run a named command with named arguments. shell-gate-mcp checks the request against a whitelist of commands, validates the arguments, logs the request, runs the command on the target it names (a server over SSH, or the laptop itself), and hands the output back through a job id that the agent follows until the job ends.
+
+The commands are yours to define, for any server you can reach over SSH, in command packs that live in their own repositories. The docs use `lxc` and `git` in their examples.
+
+## Status
+
+Planning. The first release will run on Linux and macOS. There is no code yet: the repository holds the architecture docs that the code will be built from.
+
+## Documentation
+
+All decisions and rules live in [docs/architecture/](docs/architecture/README.md). If a decision is not written there, it has not been made.
+
+Features set aside for after the first release are in the [roadmap](docs/roadmap/README.md).
+
+## License
+
+Licensed under the [Apache License 2.0](LICENSE). See [NOTICE](NOTICE) for the copyright notice.
