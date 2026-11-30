@@ -1,6 +1,6 @@
 # Commands
 
-A command is a folder. The server's code never lists commands: it reads them from disk, so adding a command means adding a folder, with no code change and no restart.
+A command is a folder. The server's code never lists commands: it reads them from disk, so a new or changed command needs no code change and no restart. Commands arrive in packs, installed and updated with `shell-gate pack`, as described in [Installing a pack](#installing-a-pack); only a local pack is edited in place.
 
 A command can run anything the user it runs as can run on its target: a server reached over SSH, or the laptop itself, as described in [targets.md](targets.md). The examples here use `lxc` only as examples: real command packs live in their own repositories, not in this one.
 
@@ -47,6 +47,7 @@ Together these make the pattern `^[a-z][a-z0-9-]*(\.[a-z][a-z0-9-]*)+$`. A name 
 - **A folder is either a command or a group, never both.** A command folder holds a `command.yaml`; a group folder holds only other folders. A folder with both is refused at startup.
 - **A namespace folder holds its `pack.yaml`,** its `_helpers/` if it has one, and folders. No other files.
 - **Folders starting with `_` are never commands, groups or namespaces.** They are skipped when listing commands, and the name rules make them impossible to run.
+- **Only folders and regular files.** A symbolic link, a device, a socket or a pipe anywhere in `commands/`, or a file with more than one hard link, is refused at startup and by `shell-gate pack install`. A pack's script or validator can then never be a key or any other file outside the pack, sent to a target or hashed as something it is not.
 - **`_helpers/` lives only at the root of a namespace,** such as `commands/lxd/_helpers/`. A `_helpers/` anywhere else is refused at startup. See [validation.md](validation.md).
 
 ## Command packs
@@ -126,6 +127,7 @@ Install lxd 0.2.0? [y/N]
 
 - The new version is fetched into a staging folder first. Nothing in `commands/` changes until the person says yes.
 - The summary lists what matters for safety: new and removed commands, execution changes (a command that becomes `auto` is marked), every local override that now changes what the pack's author chose, and changed scripts, validators and helpers. The full diff follows.
+- **Every review says what the pack can reach:** its scripts run on its commands' targets, and its validators and helpers run on the laptop with the layer's own rights.
 - **A first install is reviewed too.** It has no earlier version to compare with, so it lists every command with its execution, marking the `auto` ones because they run without a human, and every file can be shown in full before the yes.
 - On a yes, the staged folder replaces the old one in a single step, and the lock file is updated. A running server never sees half a pack.
 
@@ -144,7 +146,7 @@ Install lxd 0.2.0? [y/N]
   ```
 - **`shell-gate pack list`** changes nothing. It shows each installed pack's name, version and source, with its tag or `local`, and whether its files still match the hash in `packs.lock`, so a hand edit shows up before the server refuses to start.
 
-Installing a pack means trusting its author: its scripts run with the full rights of the user they run as, on every target its commands may use. The review step is where that trust is given, one version at a time.
+Installing a pack means trusting its author with the whole gate. Its scripts run with the full rights of the user they run as, on every target its commands may use. Its validators and helpers run on the laptop as the layer's own user, so they can read every target's key, `config.yaml` with the channel tokens, and the job folders, and could change the audit log. The review step is where that trust is given, one version at a time, and it says so before every yes.
 
 ## Local overrides
 
@@ -164,7 +166,7 @@ command_overrides:
 - **Three values:** `manual` waits for a person to approve it, `auto` runs as soon as the agent asks, and `disabled` never runs.
 - **An override replaces, in both directions.** A command's entry beats its pack's, and the pack's beats the `execution` in each `command.yaml`, the same order as in `targets`. The engineer can switch a `manual` command to `auto` as well as the other way round: it is their laptop, and the configuration file lives where the agent can never write.
 - **`disabled` exists only as an override.** A pack never ships a disabled command: a command that must never run simply does not exist.
-- **Every override is visible.** `list_commands()` shows each command's effective execution, the audit log records it and whether an override set it, and `pack update` lists every override that changes what the new version's author chose.
+- **Every override is visible to the person, not to the agent.** `list_commands()` and `describe_command()` show only the effective execution: the agent waits on `pending` whoever chose `manual`, so knowing about an override would change nothing it does. The audit log records on every request whether an override set the execution, and `pack update` lists every override that changes what the new version's author chose.
 - **A disabled command stays in `list_commands()`,** marked as disabled by local configuration, and `run_command` refuses it with that reason rather than saying it does not exist.
 
 Both sub-sections follow the same order: a command's entry beats its pack's, and the pack's beats the default.
@@ -194,9 +196,8 @@ validate: validate_args.py
 |---|---|
 | `description` | Required. What the agent sees in `list_commands()`, in one line of at most 120 characters. Longer guidance goes in the arguments' descriptions. |
 | `execution` | Required. `auto` runs as soon as the agent asks; `manual` waits for a person to approve it. The engineer can change it locally, as described in [Local overrides](#local-overrides). |
-| `timeout_s` | Optional. After this many seconds of running the job is killed and ends as `timed_out`. Time spent waiting for approval does not count. When it is left out, the instance's default applies, as described in [configuration.md](configuration.md#defaults). Required for an `immediate` command. |
-| `response` | Optional. `async`, the default, answers `run_command` with a job id once the job ends or `wait_s` passes, 5 seconds unless the agent says otherwise; `immediate` waits for the job to end and answers with its output. See [mcp-interface.md](mcp-interface.md#quick-commands-response-immediate). |
-| `args` | Required. A JSON Schema for the arguments, with `additionalProperties: false` at every level. The loader refuses a schema that lacks it anywhere. |
+| `timeout_s` | Optional. After this many seconds of running the job is killed and ends as `timed_out`. Time spent waiting for approval does not count. When it is left out, the instance's default applies, as described in [configuration.md](configuration.md#defaults). |
+| `args` | Required. A JSON Schema for the arguments, with `additionalProperties: false` at every level. The loader refuses a schema that lacks it anywhere. Every argument's name matches `^[a-z][a-z0-9_]*$`, so it always makes a valid `ARG_` variable. |
 | `exec` | A single command, as a list. Exactly one of `exec` and `script` is required. |
 | `script` | The file name of a script, for multi-step commands. Exactly one of `exec` and `script` is required. |
 | `validate` | Optional. The file name of the command's argument validator, described in [validation.md](validation.md). |
@@ -217,7 +218,8 @@ A pack has no way to ship a command that never runs: a command that must never r
 `exec` lists the command and its arguments as separate elements. A placeholder such as `'{instance}'` is replaced by the validated argument of that name.
 
 - **A placeholder fills a whole element, never part of one.** `'{instance}'` is allowed, `'{instance}.backup'` is not. Anything more complex goes in a script.
-- **Every placeholder must name an argument that the schema defines.** The loader checks this.
+- **Every placeholder must name a required argument that the schema defines,** and one whose type is a string, an integer or a boolean. The loader checks this. An array or an object can reach a script only.
+- **A value fills its element as text:** a string as it is, an integer in decimal, a boolean as `true` or `false`.
 
 ### The SSH trap
 
@@ -246,11 +248,12 @@ lxc exec "$ARG_INSTANCE" -- apt-get -y upgrade
 ssh <server> "ARG_INSTANCE='web' bash -s" < commands/lxd/apt-upgrade/run.sh
 ```
 
-On a `self` target, the script runs with the laptop's own `bash`, as the target's `run_as` user, with the same `ARG_` variables.
+On a `self` target, the script runs with the laptop's own `bash`, as the target's `run_as` user, with the same `ARG_` variables and an environment the layer sets itself, as described in [targets.md](targets.md#the-laptop-as-a-target-self).
 
 **Rules:**
 
 - **Arguments arrive as named environment variables:** `ARG_` plus the argument's name in uppercase, so `{"instance": "web"}` becomes `ARG_INSTANCE`. The prefix stops an argument from overwriting variables like `PATH`. Values are quoted with `shlex.quote` before they go into the SSH command.
+- **Every value arrives as text:** a string as it is, an integer in decimal, a boolean as `true` or `false`, and an array or an object as compact JSON, for the script to read with `jq`. An argument the agent left out has no variable at all, so `set -u` stops a script that uses it without checking.
 - **Inside the script, every variable is double-quoted:** `"$ARG_INSTANCE"`, never `$ARG_INSTANCE`.
 - **Every script starts with `set -euo pipefail`,** so the first failed step stops it. Without it, a failed snapshot would still go on to the upgrade.
 - **The script's output streams into the job's output, and its exit code becomes the job's exit code.**

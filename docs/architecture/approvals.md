@@ -19,6 +19,12 @@ shell-gate approve j-123
 shell-gate reject j-123
 ```
 
+- **They talk to the running server through a local socket,** `control.sock` in the instance's storage folder, which only its owner can open. `shell-gate serve` holds the waiting jobs and their channel messages, so these short commands send it the decision rather than changing any file themselves.
+- **Only the server's own user is accepted.** The operating system tells the server which user the connecting process runs as, `SO_PEERCRED` on Linux and `getpeereid` on macOS, and any other user is refused and logged.
+- **Any process of that user can approve.** That includes a laptop command whose `run_as` is the layer's own user, as [targets.md](targets.md#the-laptop-as-a-target-self) states among that setup's risks.
+- **A decision from the laptop is logged as the laptop user,** like one from a channel is logged with its app's user.
+- **When the server is not running,** they say so and change nothing.
+
 ## Channels
 
 A channel brings each approval request to wherever the person is, and their answer back, so nothing waits unnoticed while nobody looks at the laptop.
@@ -29,7 +35,9 @@ A channel brings each approval request to wherever the person is, and their answ
 - **Outgoing connections only.** A channel connects out from the laptop to its service; nothing on the internet ever connects to the laptop.
 - **The layer decides, not the channel.** A channel only carries messages. The layer checks every answer: that it is for a job that is waiting, that its button has not been used before, and that it comes from an allowed person. Anything else is ignored, and the person who pressed the button is told why.
 - **Every channel and the laptop commands stay in step.** A job can be decided once, wherever the first answer comes from. Every message about it is then edited to show who decided, where, and when.
-- **Every request shows the exact command, arguments and target** that will run.
+- **Every request shows the exact command, arguments and target** that will run, as plain text that the app never reads as formatting. The arguments are written by the agent, so nothing in them may make a request look like something else.
+  - **Characters that cannot be seen,** such as control characters, zero-width spaces or right-to-left marks, are shown as escapes such as `\u202e`.
+  - **Each value is shown up to 300 characters,** with its full length when it is longer. A request cut that way has no Approve button in the channel: it is approved on the laptop with `shell-gate approve`, after `shell-gate pending` shows it whole. Reject still works.
 - **Pluggable.** Each channel is an adapter behind one interface, so adding another app never changes the core.
 
 ### In the first release
@@ -41,7 +49,10 @@ A channel brings each approval request to wherever the person is, and their answ
 
 Both show **Approve** and **Reject** buttons on each request, and each button works once, for one job.
 
-**The risk accepted:** whoever controls an allowed Telegram or Slack account can approve commands. Two-step verification on those accounts covers most of it.
+**The risks accepted:**
+
+- **Whoever controls an allowed Telegram or Slack account can approve commands.** Two-step verification on those accounts covers most of it.
+- **Every request passes through Telegram's or Slack's servers,** with its command, arguments and target, and the service can read it. An engineer for whom that is too much lists no channel and approves on the laptop only.
 
 Other apps, and channels written by others, are on the [roadmap](../roadmap/more-approval-channels.md).
 
@@ -77,6 +88,8 @@ approvals:
 - **The agent can keep working.** Every job is independent: other commands run as usual, and other manual commands wait side by side.
 - **The agent can withdraw its request** with `cancel_job`. The job ends as `cancelled`, every channel's message about it is edited to say it was withdrawn by the agent, and its buttons stop working.
 - **A command's `timeout_s` starts when it begins running,** never while it waits for approval.
+- **What was requested is what runs.** When the job is requested, it records the hash of its whole pack folder, its effective execution and its target group. After the approval, and before anything runs, the layer checks them again. If anything changed, such as a pack update or an edited override, the job does not run: it ends as `cancelled` with the reason `the command changed while it waited for approval`, every message about it is edited, and the agent asks again.
+- **A server restart ends the request.** A job still waiting when the server stops ends as `cancelled` at the next start, with the reason `the server restarted`, and every message about it is edited, as described in [mcp-interface.md](mcp-interface.md#why-jobs-and-not-one-call). The agent asks again.
 
 ## Rejection and expiry
 

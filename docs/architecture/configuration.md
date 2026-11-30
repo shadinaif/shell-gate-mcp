@@ -10,6 +10,16 @@ An instance is one running MCP server with its own configuration. The configurat
 - **It lives outside `commands/` and the job folders,** so nothing installed from a pack can touch it. Startup refuses a configuration file inside either.
 - **Unknown fields are refused,** as everywhere else.
 
+## Applying a change
+
+The server reads `config.yaml` once, when it starts, and never again while it runs, so an edit applies only through one of two steps:
+
+- **`shell-gate reload`** runs every startup check on the file as it is now, as listed in [failure-handling.md](failure-handling.md#at-startup-refuse-to-start). When any check fails, it lists every problem and changes nothing: the running server keeps the configuration it has. When all pass, it tells the running server through `control.sock`, the same socket as the approval commands, and the server applies the new configuration and logs the change.
+- **A restart** reads the file again, and refuses to start if it is broken.
+- **`reload` refuses a change to `listen` or `storage`,** naming it, because the server cannot move its address or its folder while it runs; those take a restart.
+- **Jobs are not disturbed.** A running job carries on. A job waiting for approval runs only if its execution and target group are still what they were when it was requested, as described in [approvals.md](approvals.md#while-a-job-waits).
+- **`tokens.yaml` and `known_hosts` are read on every use,** so `shell-gate token revoke` and `shell-gate target add` apply at once, with no reload.
+
 ## How YAML is read
 
 Every YAML file the layer reads follows YAML 1.2: `config.yaml`, `tokens.yaml`, `command.yaml`, `pack.yaml`, `packs.lock` and the helpers' usage lists. They are loaded with `ruamel.yaml`'s pure-Python safe loader.
@@ -33,8 +43,7 @@ defaults:
 | `validator_timeout_s` | 5 seconds | How long an argument validator may run before the request is denied |
 
 - **`timeout_s`** applies to every command whose `command.yaml` does not set its own. A command that needs a different limit sets `timeout_s` itself, and its value wins. Ten minutes covers most commands, and a hung one is killed instead of lingering; a long command, such as an upgrade, says so in its own `command.yaml`.
-- **`validator_timeout_s`** applies to every validator. A validator decides from the arguments and local data only, so it should finish in a fraction of a second; 5 seconds leaves room for a slow moment, and one that reaches it is broken. The engineer can raise it for the whole instance, up to 30 seconds; startup refuses a higher value with `validator_timeout_s must be at most 30`. The agent waits for the validator inside its `run_command` call, so a longer wait would run into the MCP client's own tool-call timeout, the same reason an immediate command is capped at 30 seconds. A validator that needs longer is doing work that belongs in the command itself.
-- **The other limits that belong here** are still being settled in the default limits task in [planning-tasks.md](planning-tasks.md).
+- **`validator_timeout_s`** applies to every validator. A validator decides from the arguments and local data only, so it should finish in a fraction of a second; 5 seconds leaves room for a slow moment, and one that reaches it is broken. The engineer can raise it for the whole instance, up to 30 seconds; startup refuses a higher value with `validator_timeout_s must be at most 30`. The agent waits for the validator inside its `run_command` call, whose whole budget is 30 seconds, so a longer wait would run into the MCP client's own tool-call timeout. A validator that needs longer is doing work that belongs in the command itself.
 
 ## Written by hand only
 
@@ -72,6 +81,7 @@ The job folders and the audit log live apart from the configuration, in `~/.loca
 ```
 ~/.local/state/shell-gate/
 ├── audit.log
+├── control.sock     ← for shell-gate pending, approve and reject
 └── jobs/
     └── j-0142/      request.json, output.jsonl, result.json
 ```
