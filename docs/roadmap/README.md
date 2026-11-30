@@ -12,3 +12,4 @@ Nothing here is decided. An entry records an idea so it is not lost; the decided
 | [Running on Windows](windows.md) | Porting the layer to Windows, what it costs, and why Docker does not solve it |
 | [OpenClaw as a client](openclaw-as-a-client.md) | Testing the gate with an agent that takes instructions from chat apps |
 | [Following a long job without polling](waiting-without-polling.md) | A `shell-gate wait` program in the VM that follows a job, so the model makes no turns while it runs |
+| [Sharing jobs between tokens](sharing-jobs.md) | Letting a job started with one client token be followed or managed with another |

@@ -27,7 +27,7 @@ The server is built on the official `mcp` Python SDK, using its low-level server
 - **The official SDK** is maintained with the protocol, so it follows each revision of the spec first, including the `instructions` the server sends when a client connects.
 - **The low-level server** lets the layer hand over its own JSON Schemas exactly, with `additionalProperties: false` at every level, rather than schemas generated from Python types.
 - **Streamable HTTP** is the protocol's current transport for a server reached over the network, as the VM reaches the laptop.
-- **The SDK never decides who gets in.** `allow_from`, the token check and TLS run in front of it, before any request reaches its handlers.
+- **The SDK never decides who gets in.** `allow_from`, the `Origin` check, the token check and TLS run in front of it, before any request reaches its handlers.
 
 ## Dependencies
 

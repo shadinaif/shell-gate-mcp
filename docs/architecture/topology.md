@@ -68,6 +68,7 @@ Linux and macOS both accept traffic for any of their own addresses on any networ
 
 - **`allow_from` is required,** and lists the exact addresses the MCP clients connect from, such as the VM's address. An empty list, or one that allows a whole network, is refused at startup.
 - **A request from any other address is refused before its token is even looked at,** and logged with the address it came from.
+- **A request with an `Origin` header is refused,** before its token is looked at. A browser sends one and an MCP client outside a browser does not, so this stops a web page from reaching the server through DNS rebinding, which the Streamable HTTP spec asks every server to guard against.
 - **The layer enforces it itself,** so it holds whatever the laptop's firewall does, and the layer's own tests can check it. A firewall is the engineer's own choice: these docs do not cover it, and the layer never changes it.
 
 ### TLS
@@ -131,4 +132,4 @@ The target server trusts whatever arrives with the laptop's SSH key. That is saf
 
 ## Where the code lives and where it runs
 
-The code is written in this repository, inside the VM. It runs on the laptop. Changes reach the laptop only when the laptop's owner pulls them after reviewing them. That review step is what keeps rule 4 in [README.md](README.md) true: The agent can edit this repository, but it can never write to the laptop's copy of `commands/` directly.
+The engine is installed on the laptop from PyPI, as described in [project-setup.md](project-setup.md#installing). Packs come from their own repositories and reach the laptop's `commands/` only through `shell-gate pack`, which a person runs after reviewing what arrives, as described in [commands.md](commands.md#installing-a-pack). The agent may work on the code of this repository or of a pack inside its VM, but nothing it changes there reaches the laptop until a person installs it. That review step is what keeps rule 4 in [README.md](README.md) true: the agent can never write to the laptop's copy of `commands/`.

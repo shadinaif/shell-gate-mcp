@@ -9,8 +9,8 @@ The layer sends every command through one runner per protocol. Tests check it at
 In unit tests, a fake runner takes the real one's place and records exactly what would have been sent: the full `ssh` command line with every forced option, the quoted arguments, and the script on standard input. The tests assert on that record, for example:
 
 - Every element is quoted, so `web; rm -rf /` arrives as one harmless argument.
-- `-F none` is there unless the target sets `ssh_config_host`, and `IdentitiesOnly=yes` always is.
-- A script arrives with its `ARG_` variables and nothing else.
+- `-F none`, `IdentitiesOnly=yes`, `GlobalKnownHostsFile=/dev/null` and `PermitLocalCommand=no` are always there, and a target with `ssh_config_host` gets only its `HostName`, `Port`, `User` and `ProxyJump`.
+- A script arrives with its `ARG_` variables and nothing else, and on a `self` target with only those, `HOME` and the fixed `PATH`, through `env -i`.
 
 They are fast, need no network, and run on Linux and macOS alike.
 
@@ -18,9 +18,10 @@ They are fast, need no network, and run on Linux and macOS alike.
 
 A throwaway OpenSSH server in a container, with a `shellgate` user, a `restrict,from=` key and a known host key, shows that real SSH behaves as the fake runner assumes:
 
-- A changed host key is refused before anything runs.
+- A changed host key is refused before anything runs, and so is a host key found only in the system's `/etc/ssh/ssh_known_hosts`.
 - A key used from the wrong address is refused.
 - A dropped connection ends the job as `lost`.
+- `cancel_job` and `timeout_s` really stop the command on the server, and `kill_confirmed` says so.
 - A script really runs through `bash -s`.
 
 These run on Linux CI. The container is only test equipment, never a way of running the layer.
@@ -29,7 +30,7 @@ These run on Linux CI. The container is only test equipment, never a way of runn
 
 Real packs live in their own repositories, so the engine's tests bring their own, under `tests/fixtures/`.
 
-- **One sample pack uses every feature once:** an `exec` command, a script, a validator with a helper and its usage list, an `immediate` command and a `manual` one. Every startup and runtime check has a real command to run against.
+- **One sample pack uses every feature once:** an `exec` command, a script, a validator with a helper and its usage list, a command that ends within `wait_s`, one that does not, and a `manual` one. Every startup and runtime check has a real command to run against.
 - **Its commands are harmless,** such as `echo` and `true`. It is never installed anywhere and never published, so nobody mistakes it for a real pack.
 - **A set of packs is broken in exactly one way each,** one for every startup check, such as a `command.yaml` naming a missing validator, a schema without `additionalProperties: false`, or a helper whose usage list leaves a command out. Each test asserts that startup refuses it with that check's exact message.
 - **One pack has several problems at once,** and its test asserts that startup reports every one of them, not only the first.
@@ -50,7 +51,7 @@ Real packs live in their own repositories, so the engine's tests bring their own
 
 ### The end-to-end check
 
-A scripted MCP client, with no AI in it, runs from the VM against a real server: it connects with a token, lists commands, runs an immediate and an async command, has one approved with `shell-gate approve` and one rejected, meets a denial, and uses both an SSH target and a `self` target. It passes or fails the same way every time, so it is the release gate.
+A scripted MCP client, with no AI in it, runs from the VM against a real server: it connects with a token, lists the packs and a pack's commands, describes commands, runs a command that ends within `wait_s` and one that does not, has one approved with `shell-gate approve` and one rejected, meets a denial, and uses both an SSH target and a `self` target. It passes or fails the same way every time, so it is the release gate.
 
 ### Agent scenarios
 

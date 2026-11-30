@@ -2,9 +2,9 @@
 
 ## One server
 
-The layer is a single MCP server. It has one process to start, stop and watch, one whitelist, one audit log and one token, and the job tools can see every job because all jobs live in the same place. Splitting it into several servers would add no security, since they would all run on the same laptop with the same SSH key.
+The layer is a single MCP server. It has one process to start, stop and watch, one whitelist, one audit log and one set of client tokens, and the job tools can see every job because all jobs live in the same place. Splitting it into several servers would add no security, since they would all run on the same laptop with the same SSH keys.
 
-A second server makes sense only for a second environment with different stakes, such as production next to staging. Each would then have its own SSH key, token, `commands/` and log.
+A second server makes sense only for a second environment with different stakes, such as production next to staging. Each would then have its own SSH keys, tokens, `commands/` and log.
 
 Any MCP client that supports the streamable HTTP transport connects to it. In Claude Code, for example:
 
@@ -26,7 +26,7 @@ shell-gate token revoke claude-code-vm
 - **256 random bits, shown once.** The laptop keeps only a hash of each token, in the instance's `tokens.yaml` described in [configuration.md](configuration.md), so a copy of that file holds no usable token. Tokens are compared in constant time.
 - **Rotating** means creating a new token, updating the client and revoking the old one. There is no grace period in which both work.
 - **No expiry** in the first release: a token works until it is revoked.
-- **Every refused request is logged,** with the address it came from.
+- **Every refused request is logged,** with the address it came from, up to 60 a minute. Past that, the refusals are still made but not written one by one: when the minute ends, one line says how many more there were, from which addresses and why. A flood of refused connections then cannot fill the disk and stop every job through "no log, no run".
 - **In the VM, the token goes into the client's user-level settings,** such as the `--header` of `claude mcp add` above, and never into a project file such as `.mcp.json` that may be committed.
 - **The agent can read its own token,** because it runs where the client runs. That is accepted: the token allows only what the gate allows, and it is not an SSH key. Revoking it, or stopping the server, cuts the agent off.
 
@@ -55,7 +55,7 @@ A tool has exactly one input schema, so there are no overloads. Instead:
 |---|---|
 | `list_packs()` | The first call. Every installed pack, one line each: its name, how many commands it has, and its description. A pack whose files no longer match `packs.lock` is listed as refused |
 | `list_commands(pack=...)` | The commands of one pack, or of every pack when `pack` is left out, one line each: the name, the state and the description. The state is the effective execution, `manual` or `auto`, or `broken` with the first line of the loader's error, `disabled` by local configuration, or `no-target` when no target group allows the command |
-| `describe_command(cmds=[...])` | For each of up to 10 commands: its description, effective execution, `response`, `timeout_s`, the targets it may run on with their descriptions and the default marked, and its argument schema exactly as the layer checks it |
+| `describe_command(cmds=[...])` | For each of up to 10 commands: its description, effective execution, `timeout_s`, the targets it may run on with their descriptions and the default marked, and its argument schema exactly as the layer checks it |
 
 ### What the discovery tools return
 
@@ -83,7 +83,7 @@ lxd.delete-snapshot  no-target  no target group allows it"}
 ```
 describe_command(cmds=["lxd.restart-instance"]) →
 {"commands":[{"cmd":"lxd.restart-instance","description":"Restart an LXD instance.","execution":"auto",
-  "response":"async","timeout_s":120,
+  "timeout_s":120,
   "targets":"lxd-host (default)  The LXD server in the rack.\nlxd-lab  The lab LXD server.",
   "args":{"type":"object","additionalProperties":false,"required":["instance"],"properties":{"instance":
     {"type":"string","pattern":"^[a-z][a-z0-9-]{0,62}$","description":"Instance name, as shown by lxd.list-instances."}}}}]}
@@ -98,48 +98,30 @@ describe_command(cmds=["lxd.restart-instance"]) →
 
 ### Starting a command
 
-`run_command(cmd=..., args={...}, target=..., wait_s=...)` runs every check in [validation.md](validation.md), starts the job, waits up to `wait_s` seconds for it to end, and replies with the job id, the decision and where the job stands. `target` is optional and names a target; leaving it out means the instance's default target, as described in [targets.md](targets.md).
+`run_command(cmd=..., args={...}, target=..., wait_s=..., tail=...)` runs every check in [validation.md](validation.md), starts the job, waits up to `wait_s` seconds for it to end, and replies with the job id, the decision and where the job stands. `target` is optional and names a target; leaving it out means the instance's default target, as described in [targets.md](targets.md).
 
 ```
 run_command(cmd="lxd.create-snapshot", args={"instance": "web"})
   → {job_id: "j-0143", decision: "allowed", status: "succeeded", exit_code: 0, duration_s: 4, lines: 3, tail: "1  ..."}
 run_command(cmd="lxd.restart-instance", args={"instance": "web"})
   → {job_id: "j-0144", decision: "allowed", status: "running", elapsed_s: 5, lines: 2, last_output_s_ago: 1}
+run_command(cmd="lxd.list-instances", args={}, tail=200)
+  → {job_id: "j-0150", decision: "allowed", status: "succeeded", exit_code: 0, duration_s: 1, lines: 13, tail: "1  NAME   STATE    IPV4 ...\n..."}
 ```
 
-- **`wait_s` is 5 seconds when left out,** from 0 to 30; more than 30 is refused. Many jobs end within seconds, such as a snapshot, a service restart or a `git pull`, and each one that does saves the agent the turn it would have spent on `wait_job`.
-- **The answer has `wait_job`'s shape,** with the job id and the decision added: the final state and the last 20 lines when the job ended in time, or the short running status when it did not. The agent then carries on with `wait_job`, as described in [What `wait_job` returns](#what-wait_job-returns).
+- **`wait_s` is 5 seconds when left out,** from 0 to 30; more than 30 is refused. Many jobs end within seconds, such as a snapshot, a service restart, a listing or a `git pull`, and each one that does saves the agent the turn it would have spent on `wait_job`.
+- **The answer has `wait_job`'s shape,** with the job id and the decision added: the final state and the last lines when the job ended in time, or the short running status when it did not. The agent then carries on with `wait_job`, as described in [What `wait_job` returns](#what-wait_job-returns).
+- **`tail` works as on `wait_job`:** the last 20 lines by default, up to 1,000 within the 32 KB an answer holds, and `tail=0` for none. An output shorter than the tail comes back whole, so `tail=200` returns a 13-line listing from its first line. The agent asks for a larger tail when it runs a command to see its output, such as a listing.
+- **`wait_s` counts from the moment the call arrives,** so the checks, the validator and the SSH connection use part of it. The whole call answers within 30 seconds, as described in [Why no call blocks for more than 30 seconds](#why-no-call-blocks-for-more-than-30-seconds).
 - **`wait_s=0` answers as soon as the job has started.**
 - **A manual command answers `pending` at once,** whatever `wait_s` says: nobody approves in seconds.
-- **An immediate command waits until it ends,** within its own `timeout_s`, whatever `wait_s` says, as described below.
+- **Every command answers the same way.** Nothing in `command.yaml` changes how `run_command` answers: a quick command ends within `wait_s`, and a slow one returns its running status, in the same shape. Every job, however quick, has a job id, a folder and audit log lines, so `read_output` and `wait_job` can read it again.
 
 `decision` is `allowed`, `pending` (waiting for approval) or `denied`. A denial always carries the reason, so the agent knows why and does not retry blindly:
 
 ```json
 {"decision": "denied", "reason": "command 'lxd.delete-instance' does not exist"}
 ```
-
-### Quick commands: `response: immediate`
-
-A command that takes a second, such as listing instances, should not cost the agent a second call. Its `command.yaml` can say so:
-
-```yaml
-description: List the LXD instances.
-execution: auto
-response: immediate      # optional; async when left out
-timeout_s: 20
-```
-
-```
-run_command(cmd="lxd.list-instances", args={})  → {job_id: "j-0150", decision: "allowed", status: "succeeded", exit_code: 0, output: "1  NAME   STATE    IPV4 ...", cursor: 13}
-```
-
-- **`immediate`:** `run_command` waits for the job to end and answers with its final state, exit code and output. It is still a full job, with a job id, a folder and audit log lines, so `read_output` returns the same output again, and `wait_job` its final state.
-- **`async`, the default:** `run_command` waits up to `wait_s`, 5 seconds unless the agent says otherwise, and the agent follows a job that has not ended with `wait_job`.
-- **The agent knows in advance.** `describe_command` shows each command's `response`, so the same command always answers the same way.
-- **An immediate command sets its own `timeout_s`, at most 30 seconds,** and startup refuses one that does not. A call that blocks for minutes would run into the MCP client's own tool-call timeout and leave the agent blind, which is why jobs exist. It must be the command's own value, because a pack's author cannot know the instance's default, and a change to that default must never break a pack's commands.
-- **A manual command still answers `pending` at once.** Nobody approves in seconds, so the agent follows it with `wait_job`. Only waiting for the run itself is immediate, which also holds when an override switches a command between `manual` and `auto`.
-- **A long output is not sent in full.** The answer holds the first page and a cursor, as `read_output` does, with `truncated: true` when there is more, within the limits in [How much one answer holds](#how-much-one-answer-holds).
 
 ### Following a job
 
@@ -148,8 +130,31 @@ run_command(cmd="lxd.list-instances", args={})  → {job_id: "j-0150", decision:
 | `read_output(job_id=..., cursor=..., max_lines=...)` | The output lines from line `cursor` on, the next cursor, and whether the job is done. `tail=N` in place of `cursor` starts at the last N lines. 100 lines unless `max_lines` says otherwise, up to 1,000, as described in [How much one answer holds](#how-much-one-answer-holds) |
 | `search_output(job_id=..., pattern=..., ignore_case=..., max_matches=...)` | The lines that match `pattern`, each with its line number, and whether there were more matches than `max_matches` |
 | `wait_job(job_id=..., timeout_s=..., tail=...)` | Blocks until the job ends or `timeout_s` passes. While the job runs or waits, it returns a short status and no output; once the job has ended, its final state and its last 20 lines, or `tail` lines. `timeout_s` defaults to 30 seconds, more than 30 is refused, and `timeout_s=0` checks the job without waiting. Described in [What `wait_job` returns](#what-wait_job-returns) |
-| `cancel_job(job_id=...)` | Stops a running job, or withdraws one still waiting for approval |
-| `list_jobs(status=...)` | Recent jobs, so the agent can pick a job back up after losing track of it |
+| `cancel_job(job_id=...)` | Stops a running job, or withdraws one still waiting for approval, and answers with its final state |
+| `list_jobs(status=..., limit=...)` | The caller's recent jobs, one line each, so the agent can pick a job back up after losing track of it |
+
+### Whose jobs
+
+- **A job belongs to the token that started it.** `list_jobs` shows only the caller's own jobs, and every other job tool answers a job of another token with `no such job`, exactly as for an id that does not exist, so one client never learns another's jobs, reads their output or cancels them.
+- **Job ids are `j-` and a random part,** never a counter, so an id cannot be guessed. The examples in these docs use short ids for reading.
+- **Sharing jobs between tokens,** such as for a helper with a token of its own, is on the [roadmap](../roadmap/sharing-jobs.md).
+
+### What `list_jobs` and `cancel_job` return
+
+```
+list_jobs(status="active") →
+{"jobs":"j-7f3a9c  running  lxd.apt-upgrade  lxd-host  4m ago
+j-21c0de  pending_approval  lxd.restart-instance  lxd-host  1m ago","more":false}
+
+cancel_job(job_id="j-7f3a9c") →
+{"status":"cancelled","duration_s":251,"lines":8412,"kill_confirmed":true}
+```
+
+- **`list_jobs` gives one line per job,** newest first: its id, state, command, target and how long ago it was requested, as text for the same reason the listings are.
+- **`status` filters by one job state,** or `active` for jobs that are running or waiting for approval. Left out, every state is listed.
+- **20 jobs unless `limit` asks for another number,** up to 100, and `more` says whether there were older ones. Only jobs whose folders are still kept are listed, as described in [configuration.md](configuration.md#cleaning-up-job-folders).
+- **`cancel_job` answers in `wait_job`'s shape, with no lines,** once the job has ended or the layer has given up stopping it, within the 30 seconds a call may take. `kill_confirmed` says whether the command was seen to end, as described in [targets.md](targets.md#stopping-a-remote-command); a job withdrawn before approval never ran, so it has none.
+- **A job that had already ended is left as it was,** and `cancel_job` answers with its final state and `already_ended: true`, so the agent knows nothing was stopped.
 
 ### Reading part of a long output
 
@@ -171,9 +176,8 @@ read_output(job_id="j-0142", cursor=18405, max_lines=15)
 Every line an answer carries lands in the agent's context and stays there, paid for on every later turn, so the size of an answer is a cost the agent pays long after reading it.
 
 - **At most 32 KB, counted on the whole answer as it is sent,** JSON and all, never on the line text alone, so the shape of the answer can never push it over. That is about 9,000 to 10,000 tokens of log text.
-- **It applies to every answer that carries output:** a `read_output` page, an immediate command's `run_command` answer, `wait_job`'s last lines and `search_output`'s matches.
+- **It applies to every answer that carries output:** a `read_output` page, the last lines in `run_command`'s and `wait_job`'s answers, and `search_output`'s matches.
 - **A `read_output` page holds 100 lines unless `max_lines` asks for another number, up to 1,000.** The agent reads on purpose, mostly around a match from `search_output` or step by step through an output, and 100 lines is about 8 KB, or 2,500 tokens. A larger `max_lines` is refused, never cut down silently. Short lines can fill 32 KB with up to 1,000 of them; longer ones reach 32 KB first.
-- **An immediate command's answer holds as many lines as fit in 32 KB.** The agent ran the command to see its output, such as a list of instances, so stopping at 100 lines would only cost it another full turn to fetch the rest.
 - **In an answer with several lines, a line longer than 4 KB is cut,** and says it was cut and how long it is in full. 4 KB is about 1,000 tokens, far more than a log line, so one huge line, such as a JSON blob, cannot push the other lines out of a page. The whole line stays in `output.jsonl`.
 - **`read_output(cursor=N, max_lines=1)` returns line N whole, up to 32 KB,** for when the agent needs a long line.
 - **A line longer than 32 KB cannot be read whole through the gate.** The answer says so, with the line's length, so the agent knows what it is missing. A command's author avoids such lines, as described in [commands.md](commands.md#what-a-command-prints).
@@ -192,7 +196,7 @@ read_output(job_id="j-0142", cursor=18405, max_lines=3) →
 18407  Unpacking openssl:amd64 ... [cut: 18,234 bytes]"}
 ```
 
-- **The block is `text` in `read_output`,** `output` in an immediate `run_command` answer, `tail` in `wait_job` and `matches` in `search_output`.
+- **The block is `text` in `read_output`,** `tail` in `run_command` and `wait_job`, and `matches` in `search_output`.
 - **Every line starts with its number,** so the agent can point at a line without counting. Lines are numbered from 1, and `cursor` is the number of the next line to return: `read_output(cursor=18405)` starts at line 18405, and the `cursor` an answer gives back is the line after its last one.
 - **A `!` after the number marks a line from stderr,** and a space one from stdout. Where an error appeared among the other lines is kept, at one character a line.
 - **A line keeps its own spaces and tabs exactly as printed,** such as the indentation of a Python traceback. Nothing in a line is trimmed or changed, except the cut at 4 KB.
@@ -226,7 +230,8 @@ run_command(cmd="lxd.restart-instance", args={"instanse": "Web_1"}, target="lab"
 - **Every problem found, in one answer,** up to 10, as startup reports every problem rather than the first. An agent that fixed one argument per retry would pay a turn for each.
 - **One line each, at most 300 characters,** written by the layer: which field is wrong and what is allowed. It never repeats the whole arguments or the schema, as a JSON Schema library's own message can for a large object. A list of allowed values that does not fit ends with `and 42 more`, so the cut is said, never silent.
 - **A tool result with `isError: true`,** holding one text block of compact JSON like every other answer, so clients treat it as a failed call.
-- **A denial is not an error.** The call worked and the gate said no, so `run_command` answers normally with `decision: denied` and its reason.
+- **An error is a mistake in the call; a denial is the gate saying no.** An error means the call does not fit the tool's contract, such as an unknown argument, `args` that fail the command's schema, or a target that does not exist: the agent fixes the call. A denial means the call was well formed and the gate refused it: the command does not exist, its pack is refused, it is broken or disabled, the target is not allowed for it, or its validator said no. `run_command` then answers normally with `decision: denied` and its reason. Which check gives which is listed in [validation.md](validation.md#the-checks-in-order).
+- **Both are written to the audit log,** each with what was wrong, so an agent that keeps getting a call wrong shows up as clearly as one that keeps asking for something forbidden.
 - **Errors in the MCP protocol itself,** such as an unknown tool or malformed JSON, stay the SDK's JSON-RPC errors.
 
 ### What `wait_job` returns
@@ -257,11 +262,11 @@ wait_job(job_id="j-0142")    → {status: "succeeded", exit_code: 0, duration_s:
 
 ### Why no call blocks for more than 30 seconds
 
-Many MCP clients give up on a tool call after 60 seconds, the default request timeout of the official TypeScript MCP SDK that many of them are built on. When the client gives up first, the agent gets a timeout error instead of an answer, and cannot tell whether the job is in trouble. Every call that waits therefore stops at 30 seconds, a margin under that limit, whatever the client:
+Many MCP clients give up on a tool call after 60 seconds, the default request timeout of the official TypeScript MCP SDK that many of them are built on. When the client gives up first, the agent gets a timeout error instead of an answer, and cannot tell whether the job is in trouble. Every call therefore answers within 30 seconds of arriving, a margin under that limit, whatever the client:
 
+- **`run_command` has one budget of 30 seconds for the whole call.** The checks, the validator, the SSH connection and the wait all count towards it. When it runs out, `run_command` answers with where the job stands, and the job carries on; `wait_s` ends there too. Separate caps for each part could add up past 60 seconds: a slow validator, a slow connection and a full wait.
 - **`wait_job`** blocks for 30 seconds by default, and refuses a longer `timeout_s`: `wait_job timeout_s must be at most 30`. A long job costs the agent one short call every 30 seconds, however much it prints.
-- **An immediate command** sets a `timeout_s` of at most 30 seconds.
-- **A validator** runs for at most 30 seconds, even when the engineer raises its limit.
+- **A validator** runs for at most 30 seconds, even when the engineer raises its limit, and its time counts towards `run_command`'s budget.
 
 The cap is fixed, not an instance setting: a setting that works with one client and breaks with another is one more thing to get wrong.
 
@@ -269,7 +274,13 @@ The cap is fixed, not an instance setting: a setting that works with one client 
 
 The model sees a tool's result only when the call returns. A long command in a single call would leave the agent blind until it ended and would run into tool-call timeouts. With a job id, the agent starts the command, then reads its output in steps, while the command is still running.
 
-Jobs belong to the layer, not to the MCP connection. A job keeps running if the agent's connection drops, and the agent finds it again with `list_jobs`. Only `cancel_job` stops it.
+Jobs belong to the layer, not to the MCP connection. A job keeps running if the agent's connection drops, and the agent finds it again with `list_jobs`. It stops only when it ends, when `cancel_job` stops it, or when it reaches its `timeout_s`.
+
+Jobs do not outlive the server. When the server stops, by a restart, a crash or a logout, its SSH connections and local processes go with it. At the next start, before it accepts a request:
+
+- **Every job still running ends as `lost`,** saying that the server stopped while it ran and that the command may still be running on the target.
+- **Every job still waiting for approval ends as `cancelled`,** with the reason `the server restarted`. Every channel's message about it is edited and its buttons stop working, so an approval never carries over a restart, when the configuration or the packs may have changed. The agent asks again, which makes a new job.
+- **Each is written to the audit log.**
 
 ## Job states
 
@@ -281,11 +292,13 @@ Jobs belong to the layer, not to the MCP connection. A job keeps running if the 
 | `running` | Running on the target server |
 | `succeeded` | Finished with exit code 0 |
 | `failed` | Finished with a non-zero exit code, or without one |
-| `cancelled` | Stopped by `cancel_job`, or withdrawn by it before approval |
+| `cancelled` | Stopped by `cancel_job`, withdrawn by it before approval, changed while it waited for approval, or still waiting when the server stopped |
 | `timed_out` | Killed after reaching the command's `timeout_s` |
-| `lost` | The SSH connection dropped mid-job. The remote command may still be running, and the state says so. |
+| `lost` | The SSH connection dropped mid-job, or the server stopped while the job ran. The command may still be running, and the state says so. |
 
-A denied request never becomes a running job, but it is still written to the audit log.
+A job that was stopped while it ran, `cancelled` or `timed_out`, also says in `kill_confirmed` whether the layer saw the command end, as described in [targets.md](targets.md#stopping-a-remote-command).
+
+A denied request never becomes a running job, and neither does a refused call, but both are still written to the audit log.
 
 ## What is kept on the laptop
 
@@ -326,6 +339,8 @@ shell-gate log --summary --since 7d
 
 Denied requests           23   lxd.apt-upgrade 14 (validator: instance 'db-primary' is protected)
                                lxd.delete-instance 9 (command does not exist)
+Refused calls              4   run_command 3 (args: unknown argument 'instanse')
+                               wait_job 1 (timeout_s must be at most 30)
 Rejected by a person       2
 Expired, nobody decided    1
 Ignored approval answers   3   telegram user 99812 (not allowed)
@@ -335,6 +350,7 @@ Timed out or lost jobs     1
 
 - **Repeated denials of one command** show the agent trying, again and again, something the whitelist or a validator forbids.
 - **Requests for commands that do not exist** show the agent guessing at what it might be allowed to do.
+- **Refused calls** show the agent getting a call wrong, often a sign that the guidance or an argument's description needs work.
 - **Ignored approval answers and refused connections** show someone other than the agent trying the gate.
 - **Timed-out and lost jobs** show targets or commands in trouble.
 - **It only reads,** like the rest of `shell-gate log`, and sends no alerts.

@@ -2,16 +2,25 @@
 
 ## The checks, in order
 
-Every `run_command(cmd=..., args={...})` passes these checks in this order. The first failure denies the request, with its reason, and the denial is logged.
+Every `run_command(cmd=..., args={...})` passes these checks in this order. A failure ends the checks in one of two ways:
 
-1. **Name.** `cmd` follows every name rule in [commands.md](commands.md), checked one by one so a refusal names the rule that was broken.
-2. **Folder.** The name maps to its folder, `lxd.snapshots.create` to `commands/lxd/snapshots/create/`, which must exist and hold a `command.yaml`. A valid name contains no `/` and no part made of dots, so the path can never leave `commands/`: tricks like `cmd="../../etc"` fail the name check.
-3. **Manifest.** `command.yaml` loads and is valid, as described in [commands.md](commands.md).
-4. **Schema.** `args` is validated against the manifest's JSON Schema.
-5. **Validator.** The validator named in the command's `validate` field, if it has one, accepts the arguments.
-6. **Target.** The target the agent named, or the default target, is one the command may run on, as described in [targets.md](targets.md).
-7. **Execution.** A command whose execution is `manual` waits for approval, and a `disabled` one is refused, as described in [approvals.md](approvals.md).
-8. **Log, then run.** The request is written to the audit log, and only then does the job start.
+- **An error,** when the call does not fit the tool's contract: the agent made a mistake in the call itself and can fix it. The call answers with `isError: true` and every problem found, as described in [mcp-interface.md](mcp-interface.md#how-a-refused-call-answers).
+- **A denial,** when the call is well formed and the gate says no. The call answers normally with `decision: denied` and the reason.
+
+Both are written to the audit log, each with what was wrong, and `shell-gate log --summary` counts them apart.
+
+1. **Name** (error). `cmd` follows every name rule in [commands.md](commands.md), checked one by one so a refusal names the rule that was broken.
+2. **Folder** (denial). The name maps to its folder, `lxd.snapshots.create` to `commands/lxd/snapshots/create/`, which must exist and hold a `command.yaml`; otherwise the command does not exist. A valid name contains no `/` and no part made of dots, so the path can never leave `commands/`: tricks like `cmd="../../etc"` fail the name check.
+3. **Pack** (denial). The command's pack has its entry in `packs.lock` and, when it was installed from git, still matches its hash, as described in [commands.md](commands.md#installing-a-pack).
+4. **Manifest** (denial). `command.yaml` loads and is valid, as described in [commands.md](commands.md); otherwise the command is broken.
+5. **Disabled** (denial). A command that a local override sets to `disabled` is refused, as described in [commands.md](commands.md#local-overrides).
+6. **Schema and target name** (error). `args` is validated against the manifest's JSON Schema, and `target` names a known target, or is left out with a `default_target` set. Both are checked together, so one answer names every problem in either.
+7. **Target allowed** (denial). The target is one the command may run on, as described in [targets.md](targets.md). The denial names the targets that are allowed.
+8. **Validator** (denial). The validator named in the command's `validate` field, if it has one, accepts the arguments.
+9. **Execution.** A command whose execution is `manual` waits for approval, as described in [approvals.md](approvals.md).
+10. **Log, then run.** The request is written to the audit log, and only then does the job start. When the entry cannot be written, the request is denied, and the failure is reported on the server's console.
+
+Every check that needs no pack code comes before the validator, so a validator never runs for a request that would be refused anyway.
 
 ## Argument validators
 
@@ -111,4 +120,5 @@ These facts were checked by experiment and shape the rules above:
 - **Any code can still load code from anywhere.** A validator can add any folder to `sys.path`, load any file by path with `importlib`, or skip imports entirely and use `open()`, `exec()` or `subprocess`.
 - **So import rules are discipline, not containment.** Checks on imports catch mistakes, but not code written on purpose to get around them. Real containment would need operating-system tools, such as a separate low-privilege user with no network. Python cannot provide it.
 - **The real guarantee is who can write the files.** Validators and helpers are trusted code written by a human, and the agent can never write to the laptop's copy of `commands/`.
+- **They run with the layer's own rights,** able to read every key and token and to change the audit log, so installing a pack trusts its author with the whole gate, as the install review says, described in [commands.md](commands.md#installing-a-pack).
 - **An imported module can tell which validator is running,** through `LAYER_COMMAND`. It cannot reliably tell which file imported it: its top-level code runs only on the first import, so later importers are invisible. None of this is tamper-proof, and none of it needs to be, for trusted code.

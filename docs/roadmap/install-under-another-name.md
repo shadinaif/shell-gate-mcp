@@ -32,7 +32,7 @@ What it gives:
 
 What it would change in the current design:
 
-- **Usage lists switch from full to relative names,** reversing part of [decision 16](../architecture/decisions.md#16-each-namespace-has-its-own-helpers). A search for `apt-upgrade` still finds the lists and the audit log.
+- **Usage lists switch from full to relative names,** reversing part of [decision 24](../architecture/decisions.md#24-one-validator-per-command-each-namespace-has-its-own-helpers). A search for `apt-upgrade` still finds the lists and the audit log.
 - **`LAYER_COMMAND` switches from the full name to the relative one.**
 - **Updates of a renamed pack** compare against the pack's original name, through the lock file.
 

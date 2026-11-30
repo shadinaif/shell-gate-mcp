@@ -43,7 +43,7 @@ The planning work left before implementation starts. A task is done when its dec
 
 ### [x] Quick commands returning already finished
 
-- Decided in [mcp-interface.md](mcp-interface.md#quick-commands-response-immediate): a command sets `response: immediate`, with its own `timeout_s` of at most 30 seconds, and `run_command` answers with its output.
+- Decided in [mcp-interface.md](mcp-interface.md#starting-a-command): `run_command` waits up to `wait_s`, 5 seconds by default, and a job that ended in time comes back finished, with its last lines or, with `tail`, its whole output when short. Every command answers the same way.
 
 ### [x] Default limits
 
@@ -75,7 +75,7 @@ The first release runs on macOS as well as Linux. Files live in the same places 
 ### [x] Observing the agent
 
 - Decided in [mcp-interface.md](mcp-interface.md#reading-the-audit-log): the audit log is JSON Lines, and `shell-gate log` shows it to a person, with filters.
-- `shell-gate log --summary` counts denials, rejections, expiries, ignored answers, refused connections and timed-out or lost jobs.
+- `shell-gate log --summary` counts denials, refused calls, rejections, expiries, ignored answers, refused connections and timed-out or lost jobs.
 
 ### [x] Test strategy
 
@@ -90,10 +90,10 @@ The first release runs on macOS as well as Linux. Files live in the same places 
 
 ### [x] The cost of a job in the agent's context
 
-Settled one question at a time, as decisions 76 to 87:
+Settled one question at a time, as recorded under [MCP interface](decisions.md#mcp-interface) in the decisions:
 
 - What `wait_job` returns, in [mcp-interface.md](mcp-interface.md#what-wait_job-returns), with `wait_job(timeout_s=0)` in place of `job_status`.
-- How much one answer holds: 32 KB, 100 lines for a `read_output` page and up to 1,000, as many as fit for an immediate answer, and lines cut at 4 KB, in [How much one answer holds](mcp-interface.md#how-much-one-answer-holds).
+- How much one answer holds: 32 KB, 100 lines for a `read_output` page and up to 1,000, and lines cut at 4 KB, in [How much one answer holds](mcp-interface.md#how-much-one-answer-holds).
 - Output lines as one numbered block of text, in [How output lines are laid out](mcp-interface.md#how-output-lines-are-laid-out), and every answer as one text block of compact JSON, in [How an answer is sent](mcp-interface.md#how-an-answer-is-sent).
 - `list_packs` first, then `list_commands(pack=...)` and `describe_command(cmds=[...])`, in [What the discovery tools return](mcp-interface.md#what-the-discovery-tools-return).
 - `run_command` waiting up to `wait_s`, 5 seconds by default, in [Starting a command](mcp-interface.md#starting-a-command).
