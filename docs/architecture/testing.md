@@ -35,9 +35,16 @@ Real packs live in their own repositories, so the engine's tests bring their own
 - **A set of packs is broken in exactly one way each,** one for every startup check, such as a `command.yaml` naming a missing validator, a schema without `additionalProperties: false`, or a helper whose usage list leaves a command out. Each test asserts that startup refuses it with that check's exact message.
 - **One pack has several problems at once,** and its test asserts that startup reports every one of them, not only the first.
 
+### A client that cuts answers or gives up
+
+- **A unit test checks that every block of output lines ends with its `[end: line N]`,** and that `cursor`, `done` and `truncated` come after the block in every answer.
+- **The scripted end-to-end client also cuts answers on purpose,** at fewer characters than the server sends, as a client with a lower limit would. It checks that each cut answer has lost its end line and its `cursor`, so nothing in it claims a full page.
+- **It also drops the connection on purpose** right after sending a `run_command`, then checks that the job still runs and that `list_jobs(status="active")` shows it, which is what an agent is told to check before retrying.
+
 ### Sizes of the guidance
 
 - **A unit test measures the server's MCP `instructions` and every tool description** and fails when the instructions pass 2,000 characters or a tool description passes 600. The guidance is paid for on every turn of every session, as described in [mcp-interface.md](mcp-interface.md#guidance-for-the-agent), so it may grow only by changing the limit on purpose.
+- **The same test checks the `hint`** that a lost agent's answer carries: one fixed text of at most 300 characters, and `load_instructions` returning exactly the `instructions` the server sends.
 - **The same test checks the descriptions in the test packs:** a pack's and a command's `description` is one line of at most 120 characters.
 
 ## When each test runs
@@ -47,12 +54,11 @@ Real packs live in their own repositories, so the engine's tests bring their own
 | Every change | Unit tests | CI, on Linux and macOS |
 | Every change | Integration tests against the OpenSSH container | CI, on Linux |
 | Before each release | An end-to-end check driven by a scripted MCP client | On Linux and on a real Mac, each with a VM |
-| Before each release | A few agent scenarios | By hand, on one system |
 
 ### The end-to-end check
 
 A scripted MCP client, with no AI in it, runs from the VM against a real server: it connects with a token, lists the packs and a pack's commands, describes commands, runs a command that ends within `wait_s` and one that does not, has one approved with `shell-gate approve` and one rejected, meets a denial, and uses both an SSH target and a `self` target. It passes or fails the same way every time, so it is the release gate.
 
-### Agent scenarios
+### No agent behaviour is tested
 
-A real agent is given a few tasks, such as "restart the web instance", and a person checks how it behaves: that it waits on `pending`, does not retry a denial, and picks the right target. A model's answers vary from run to run, so these are not pass-or-fail tests. They test the guidance, not the gate: what they show improves the server's MCP `instructions`, and the layer's safety never depends on them.
+No test checks how an AI agent uses the gate, in any client or with any model. The project promises that the server follows the MCP specification and that nothing the agent reads is written for one client, as described in [mcp-interface.md](mcp-interface.md#what-is-promised-about-clients); how a model acts on the guidance is not promised. The layer enforces every rule whatever the agent does, and the guidance is improved from what is seen in use.

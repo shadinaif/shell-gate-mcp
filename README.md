@@ -2,7 +2,7 @@
 
 **A gate, not a shell: your AI agent runs only the commands you defined, with keys it never sees.**
 
-An MCP server that lets an AI agent run commands on your servers without ever holding SSH access to them. It works with any MCP client, such as Claude Code, Cursor or VS Code.
+An MCP server that lets an AI agent run commands on your servers without ever holding SSH access to them. It follows the MCP specification over Streamable HTTP, and nothing in what it tells the agent is written for one client. No particular client is promised to work: clients differ in ways no server controls.
 
 The agent asks shell-gate-mcp to run a named command with named arguments. shell-gate-mcp checks the request against a whitelist of commands, validates the arguments, logs the request, runs the command on the target it names (a server over SSH, or the laptop itself), and hands the output back through a job id that the agent follows until the job ends.
 

@@ -79,7 +79,7 @@ The first release runs on macOS as well as Linux. Files live in the same places 
 
 ### [x] Test strategy
 
-- Decided in [testing.md](testing.md): unit tests with a fake runner on Linux and macOS, integration tests against a throwaway OpenSSH server, a sample pack and one broken pack per startup check, and before each release a scripted end-to-end check on both systems and agent scenarios run by hand. The usage-list tests are in [validation.md](validation.md).
+- Decided in [testing.md](testing.md): unit tests with a fake runner on Linux and macOS, integration tests against a throwaway OpenSSH server, a sample pack and one broken pack per startup check, and before each release a scripted end-to-end check on both systems. No agent behaviour is tested. The usage-list tests are in [validation.md](validation.md).
 
 ### [x] Project setup
 

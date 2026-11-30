@@ -77,7 +77,8 @@ TLS is a required choice, with no default: `tls: disabled`, or `tls: {cert: ...,
 
 - **Why it matters even inside the laptop:** another VM on the same virtual network can pretend to be the laptop's address, read the requests and take the bearer token. Libvirt's default network does not stop that. Root on the laptop can read everything anyway, so TLS does not protect against them.
 - **`tls: disabled` is safe** on `127.0.0.1`, or on a VM network where every VM is yours. The docs say so plainly.
-- **TLS works from the first release.** `shell-gate tls init` creates a certificate for the listen address, and the docs show how each client trusts it, such as `NODE_EXTRA_CA_CERTS` for Claude Code.
+- **TLS works from the first release.** `shell-gate tls init` creates a certificate for the listen address.
+- **How each client trusts the certificate is planned for the user documentation,** one entry per client it covers, since each reads trusted certificates its own way: `NODE_EXTRA_CA_CERTS` for clients built on Node.js, such as Claude Code, and the system's or the editor's own trust store for others.
 
 ### Tokens and targets
 
