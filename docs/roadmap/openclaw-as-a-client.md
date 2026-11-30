@@ -6,4 +6,4 @@
 
 **What it is not:** an approval channel. An approval never passes through anything an agent controls, as [approvals.md](../architecture/approvals.md) explains.
 
-**Why it waits:** the first release is built and tested with one client first.
+**Why it waits:** the first release is developed with one client, and promises none, as [mcp-interface.md](../architecture/mcp-interface.md#what-is-promised-about-clients) describes.

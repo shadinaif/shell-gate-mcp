@@ -67,6 +67,8 @@ After the checks above pass, startup connects to every SSH target the way `shell
 | Validator file deleted or renamed while the server runs | The command runs with no validation | Refused: `validate_args.py named in command.yaml does not exist` |
 | Broken `command.yaml` | `list_commands()` quietly drops the command | It is listed as broken, with the first line of the loader's error, `describe_command` gives the whole error, and `run_command` refuses it with that error |
 | Output limits | Output is cut off and the agent does not know | Every page says `truncated: true` and how much is missing |
+| A client gives up before `run_command` answers | The job is lost to the agent, which runs the command again | The job runs on and is logged; `list_jobs(status="active")` shows it, and `run_command`'s description tells the agent to check there before retrying |
+| A client cuts an answer on its way to the model | The agent takes a cut page as whole and skips lines it never saw | The block has lost its `[end: line N]` and the `cursor` after it, so the cut shows, and the agent reads again from the last line it saw |
 | Timeout | The job is reported as a plain failure | Its own state, `timed_out`, with the limit that was reached |
 | A cancelled or timed-out command cannot be stopped on the target | The job reads as stopped while the command still runs | `kill_confirmed: false`, with the reason, such as the second connection failing |
 | SSH drops mid-job | The job looks finished, or stays `running` forever | State `lost`, with the SSH error, saying the remote command may still be running |
