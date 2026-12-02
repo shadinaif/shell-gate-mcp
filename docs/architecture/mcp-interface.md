@@ -2,7 +2,7 @@
 
 ## One server
 
-The layer is a single MCP server. It has one process to start, stop and watch, one whitelist, one audit log and one set of client tokens, and the job tools can see every job because all jobs live in the same place. Splitting it into several servers would add no security, since they would all run on the same laptop with the same SSH keys.
+The layer is a single MCP server. It has one process to start, stop and watch, one whitelist, one audit log and one set of client tokens, and all jobs live in one place, where each client's job tools find its own jobs. Splitting it into several servers would add no security, since they would all run on the same laptop with the same SSH keys.
 
 A second server makes sense only for a second environment with different stakes, such as production next to staging. Each would then have its own SSH keys, tokens, `commands/` and log.
 
@@ -43,9 +43,9 @@ shell-gate token revoke claude-code-vm
 - **One named token per client,** such as Claude Code in the VM. The audit log records which client made each request, and revoking one token leaves the others working.
 - **256 random bits, shown once.** The laptop keeps only a hash of each token, in the instance's `tokens.yaml` described in [configuration.md](configuration.md), so a copy of that file holds no usable token. Tokens are compared in constant time.
 - **Rotating** means creating a new token, updating the client and revoking the old one. There is no grace period in which both work.
-- **No expiry** in the first release: a token works until it is revoked.
+- **No expiry:** a token works until it is revoked. Expiry is on the [roadmap](../roadmap/token-expiry.md).
 - **Every refused request is logged,** with the address it came from, up to 60 a minute. Past that, the refusals are still made but not written one by one: when the minute ends, one line says how many more there were, from which addresses and why. A flood of refused connections then cannot fill the disk and stop every job through "no log, no run".
-- **In the VM, the token goes into the client's user-level settings,** such as the `--header` of `claude mcp add` above, and never into a project file such as `.mcp.json` that may be committed.
+- **In the VM, the token goes into the client's user-level settings,** never into a file inside a project, which may be committed with it.
 - **The agent can read its own token,** because it runs where the client runs. That is accepted: the token allows only what the gate allows, and it is not an SSH key. Revoking it, or stopping the server, cuts the agent off.
 
 ## Arguments
@@ -140,7 +140,7 @@ run_command(cmd="lxd.list-instances", args={}, tail=200)
 
 A client may give up, or the connection drop, after the job has started but before the answer arrives. The agent then has no job id, and a plain retry would run the command a second time, such as restarting an instance twice.
 
-- **`run_command`'s description tells the agent what to do:** after a timeout or a dropped connection, call `list_jobs(status="active")` before trying again, and follow the job it finds rather than starting another.
+- **`run_command`'s description tells the agent what to do:** after a timeout or a dropped connection, call `list_jobs(statuses=["succeeded", "running", "pending_approval"])` before trying again, and follow the job it finds rather than starting another.
 - **The layer does not guess.** It cannot tell a retry from a deliberate repeat, such as a second restart on purpose, so it runs every call it is given.
 - **A duplicate of a manual command shows itself:** the person sees two approval requests for the same command, and can reject the second.
 
@@ -158,7 +158,7 @@ A client may give up, or the connection drop, after the job has started but befo
 | `search_output(job_id=..., pattern=..., ignore_case=..., max_matches=...)` | The lines that match `pattern`, each with its line number, and whether there were more matches than `max_matches` |
 | `wait_job(job_id=..., timeout_s=..., tail=...)` | Blocks until the job ends or `timeout_s` passes. While the job runs or waits, it returns a short status and no output; once the job has ended, its final state and its last 20 lines, or `tail` lines. `timeout_s` defaults to 30 seconds, more than 30 is refused, and `timeout_s=0` checks the job without waiting. Described in [What `wait_job` returns](#what-wait_job-returns) |
 | `cancel_job(job_id=...)` | Stops a running job, or withdraws one still waiting for approval, and answers with its final state |
-| `list_jobs(status=..., limit=...)` | The caller's recent jobs, one line each, so the agent can pick a job back up after losing track of it |
+| `list_jobs(statuses=..., limit=..., since_m=...)` | The caller's recent jobs, one line each with their arguments, so the agent can pick a job back up after losing track of it |
 
 ### Whose jobs
 
@@ -169,17 +169,18 @@ A client may give up, or the connection drop, after the job has started but befo
 ### What `list_jobs` and `cancel_job` return
 
 ```
-list_jobs(status="active") →
-{"jobs":"j-7f3a9c  running  lxd.apt-upgrade  lxd-host  4m ago
-j-21c0de  pending_approval  lxd.restart-instance  lxd-host  1m ago","more":false}
+list_jobs(statuses=["running", "pending_approval"]) →
+{"jobs":"j-7f3a9c  running  lxd.apt-upgrade  lxd-host  4m ago  {\"instance\":\"web\"}
+j-21c0de  pending_approval  lxd.restart-instance  lxd-host  1m ago  {\"instance\":\"db\"}","more":false}
 
 cancel_job(job_id="j-7f3a9c") →
 {"status":"cancelled","duration_s":251,"lines":8412,"kill_confirmed":true}
 ```
 
-- **`list_jobs` gives one line per job,** newest first: its id, state, command, target and how long ago it was requested, as text for the same reason the listings are.
-- **`status` filters by one job state,** or `active` for jobs that are running or waiting for approval. Left out, every state is listed.
-- **20 jobs unless `limit` asks for another number,** up to 100, and `more` says whether there were older ones. Only jobs whose folders are still kept are listed, as described in [configuration.md](configuration.md#cleaning-up-job-folders).
+- **`list_jobs` gives one line per job,** newest first: its id, state, command, target, how long ago it was requested, and its arguments as compact JSON, as text for the same reason the listings are. The arguments let the agent tell a restart of `web` from a restart of `db` when it looks for a call whose answer it lost. Each value is cut at 300 characters, with its full length.
+- **`statuses` filters by one or more job states,** from the states listed in [Job states](#job-states). Left out, every state is listed.
+- **`since_m` lists only the jobs requested in the last `since_m` minutes,** from 1 to 86,400, which is 60 days. Left out, it sets no time limit.
+- **5 jobs unless `limit` asks for another number,** up to 100, and `more` says whether there were older ones. Only jobs whose folders are still kept are listed, as described in [configuration.md](configuration.md#cleaning-up-job-folders).
 - **`cancel_job` answers in `wait_job`'s shape, with no lines,** once the job has ended or the layer has given up stopping it, within the 30 seconds a call may take. `kill_confirmed` says whether the command was seen to end, as described in [targets.md](targets.md#stopping-a-remote-command); a job withdrawn before approval never ran, so it has none.
 - **A job that had already ended is left as it was,** and `cancel_job` answers with its final state and `already_ended: true`, so the agent knows nothing was stopped.
 
@@ -261,14 +262,14 @@ run_command(cmd="lxd.restart-instance", args={"instanse": "Web_1"}, target="lab"
 - **Every problem found, in one answer,** up to 10, as startup reports every problem rather than the first. An agent that fixed one argument per retry would pay a turn for each.
 - **One line each, at most 300 characters,** written by the layer: which field is wrong and what is allowed. It never repeats the whole arguments or the schema, as a JSON Schema library's own message can for a large object. A list of allowed values that does not fit ends with `and 42 more`, so the cut is said, never silent.
 - **A tool result with `isError: true`,** holding one text block of compact JSON like every other answer, so clients treat it as a failed call.
-- **An error is a mistake in the call; a denial is the gate saying no.** An error means the call does not fit the tool's contract, such as an unknown argument, `args` that fail the command's schema, or a target that does not exist: the agent fixes the call. A denial means the call was well formed and the gate refused it: the command does not exist, its pack is refused, it is broken or disabled, the target is not allowed for it, or its validator said no. `run_command` then answers normally with `decision: denied` and its reason. Which check gives which is listed in [validation.md](validation.md#the-checks-in-order).
+- **An error is a mistake in the call; a denial is the gate saying no.** An error means the call does not fit the tool's contract, such as an unknown argument, `args` larger than the command's size limit or failing its schema, or a target that does not exist: the agent fixes the call. A denial means the call was well formed and the gate refused it: the command does not exist, its pack is refused, it is broken or disabled, the target is not allowed for it, the token already has as many active jobs as its limit allows, or its validator said no. `run_command` then answers normally with `decision: denied` and its reason. Which check gives which is listed in [validation.md](validation.md#the-checks-in-order).
 - **Both are written to the audit log,** each with what was wrong, so an agent that keeps getting a call wrong shows up as clearly as one that keeps asking for something forbidden.
 - **Errors in the MCP protocol itself,** such as an unknown tool or malformed JSON, stay the SDK's JSON-RPC errors.
 - **An answer that shows the agent does not know the gate carries a `hint`:** a `cmd` that breaks the name rules, such as `ls -la`, a command that does not exist, and an unknown `pack`. The agent may never have received the instructions, so the hint says what it most likely got wrong, gives the flow, and points to the full guide:
 
   ```
   run_command(cmd="ls -la", args={})  → isError: true
-  {"errors":["cmd: 'ls -la' is not a command name"],"hint":"shell-gate runs only named commands from installed packs, on the targets set up for them; for your own machine, use your own shell. Flow: list_packs → list_commands → describe_command → run_command → wait_job. For the full guide, call load_instructions."}
+  {"errors":["cmd: 'ls -la' is not a command name"],"hint":"shell-gate runs only named commands from installed packs, on the targets set up for them; anything else is outside this gate. Flow: list_packs → list_commands → describe_command → run_command → wait_job. For the full guide, call load_instructions."}
   ```
 
   The hint is one fixed text, at most 300 characters, and only these answers carry it, so an agent that knows the gate never pays for it.
@@ -278,7 +279,7 @@ run_command(cmd="lxd.restart-instance", args={"instanse": "Web_1"}, target="lab"
 Following a job is the call an agent makes most, so what it returns decides most of what a job costs in context. What the agent needs while a job runs is whether it is still running and still making progress, almost never the lines themselves; once it ends, whether it succeeded and, on a failure, the last lines, where the reason usually is. Anything else it asks for on purpose, with `read_output` or `search_output`.
 
 - **It returns when the job ends or `timeout_s` passes, never on new output.** A job that prints a lot then costs no more calls than a quiet one.
-- **While the job runs, it returns a short status and no output.** `last_output_s_ago` shows a job that has gone quiet, such as one stuck at a prompt, without reading a line. Before the job prints anything, it counts from the start.
+- **While the job runs, it returns a short status and no output.** While the layer is reconnecting to the target after a dropped connection, the status says `reconnecting: true`, as described in [targets.md](targets.md#a-remote-command-runs-detached). `last_output_s_ago` shows a job that has gone quiet, such as one stuck at a prompt, without reading a line. Before the job prints anything, it counts from the start.
 - **While nobody has approved the job,** it returns `pending_approval` with how long the job has waited, as described in [approvals.md](approvals.md#while-a-job-waits).
 - **Once the job has ended, it returns the final state and the last 20 lines.** `tail=N` asks for more or fewer, up to 1,000 within the 32 KB an answer holds, and `tail=0` for none. `lines` says how many lines the whole output has, so the agent always knows how much it has not seen. A job that ended before it ran anything, such as a rejected one, has no lines.
 - **`timeout_s=0` checks without waiting,** and returns the same answer at once. There is no separate status tool: `wait_job(timeout_s=0, tail=0)` is how the agent asks where a job stands.
@@ -315,9 +316,10 @@ The model sees a tool's result only when the call returns. A long command in a s
 
 Jobs belong to the layer, not to the MCP connection. A job keeps running if the agent's connection drops, and the agent finds it again with `list_jobs`. It stops only when it ends, when `cancel_job` stops it, or when it reaches its `timeout_s`.
 
-Jobs do not outlive the server. When the server stops, by a restart, a crash or a logout, its SSH connections and local processes go with it. At the next start, before it accepts a request:
+When the server stops, by a restart, a crash or a logout, its SSH connections and local processes go with it, but a command on an SSH target runs on, detached, as described in [targets.md](targets.md#a-remote-command-runs-detached). At the next start, before it accepts a request:
 
-- **Every job still running ends as `lost`,** saying that the server stopped while it ran and that the command may still be running on the target.
+- **Every job still running on an SSH target is followed again.** The layer reconnects to its target and reads on from where it stopped, under the same rules as after a dropped connection, so the agent's `wait_job` simply carries on.
+- **Every job still running on a `self` target ends as `lost`,** saying that the server stopped while it ran and that the command may still be running on the laptop. A command on the laptop is not detached, so nothing is left to follow.
 - **Every job still waiting for approval ends as `cancelled`,** with the reason `the server restarted`. Every channel's message about it is edited and its buttons stop working, so an approval never carries over a restart, when the configuration or the packs may have changed. The agent asks again, which makes a new job.
 - **Each is written to the audit log.**
 
@@ -333,7 +335,7 @@ Jobs do not outlive the server. When the server stops, by a restart, a crash or 
 | `failed` | Finished with a non-zero exit code, or without one |
 | `cancelled` | Stopped by `cancel_job`, withdrawn by it before approval, changed while it waited for approval, or still waiting when the server stopped |
 | `timed_out` | Killed after reaching the command's `timeout_s` |
-| `lost` | The SSH connection dropped mid-job, or the server stopped while the job ran. The command may still be running, and the state says so. |
+| `lost` | The layer could not learn how the job ended: it could not reconnect to the target, the server stopped while a job on a `self` target ran, or the command ended on its target without leaving an exit code, ended by something else such as the out-of-memory killer or a reboot. The command may still be running, or may have ended in an unknown way, and the state says which. |
 
 A job that was stopped while it ran, `cancelled` or `timed_out`, also says in `kill_confirmed` whether the layer saw the command end, as described in [targets.md](targets.md#stopping-a-remote-command).
 
@@ -367,6 +369,7 @@ The audit log is **JSON Lines**: one JSON object per event, with every field nam
   ```
 
 - **It only reads.** It never changes the file, which the layer only ever appends to.
+- **The arguments are shown escaped,** as in `shell-gate pending`: control characters, escape sequences and invisible or direction-changing characters appear as escapes such as `\x1b` and `\u202e`.
 - **It reads rotated files too,** when they sit next to `audit.log` under the usual renamed names, such as `audit.log.1` or `audit.log.1.gz`, so `--since` reaches back past a rotation.
 
 ### What deserves attention: `--summary`
@@ -392,11 +395,11 @@ Timed out or lost jobs     1
 - **Refused calls** show the agent getting a call wrong, often a sign that the guidance or an argument's description needs work.
 - **Ignored approval answers and refused connections** show someone other than the agent trying the gate.
 - **Timed-out and lost jobs** show targets or commands in trouble.
-- **It only reads,** like the rest of `shell-gate log`, and sends no alerts.
+- **It only reads,** like the rest of `shell-gate log`, and sends no alerts. Alerts are on the [roadmap](../roadmap/alerts.md).
 
 ## Guidance for the agent
 
-The server teaches the agent how to use it through the MCP `instructions` it sends when a client connects, and through each tool's description. Clients pass both to the model; Claude Code, for example, shows the instructions as "MCP Server Instructions".
+The server teaches the agent how to use it through the MCP `instructions` it sends when a client connects, and through each tool's description. Clients are expected to pass both to the model, but not every client is known to pass the instructions, so the flow also sits in `list_packs`'s description, and `load_instructions` returns the whole guide.
 
 - **Any MCP client gets it,** with nothing to install: connecting is enough.
 - **It ships with the server,** so it always describes the tools the server actually has.
@@ -405,7 +408,7 @@ The server teaches the agent how to use it through the MCP `instructions` it sen
 - **The instructions hold at most 2,000 characters,** the most important first: when to use the gate, the flow in one line, `list_packs`, `list_commands(pack=...)`, `describe_command(cmds=[...])`, `run_command`, `wait_job`, the rules that matter most, and one line for a client that loads tools on demand, worded for any client: `If your client loads tools on demand, load all of this server's tools in one search.`
 - **The load-on-demand line is kept on purpose.** In Claude Code, which loads MCP tools on demand, it saves the several turns of loading the tools one at a time, each re-sending the whole context, for about 25 tokens a turn. A client that loads every tool upfront pays those tokens for nothing, which is far less than one turn saved. If Claude Code turns out to load them all in one search anyway, the line goes.
 - **Each tool description holds at most 600 characters:** what the tool is for in its first sentence, then what is needed to call it and to read its answer, such as `cursor`, `!` for stderr, `[cut: N bytes]`, a missing `[end: line N]`, `truncated` and `timeout_s=0`. Nothing in it repeats the instructions, so no rule is paid for twice, with one exception: `list_packs`'s description also gives the flow in one line, `list_packs → list_commands(pack) → describe_command → run_command → wait_job`. Not every client is known to pass the instructions to the model, and the flow is what an agent most needs from them. Each argument's description is one line.
-- **No tool asks to be loaded upfront.** The server sets no `anthropic/alwaysLoad`, so a session that never uses the gate pays nothing for its tool definitions, and one that does pays a single lookup. A user who wants them upfront sets `alwaysLoad` in their own client configuration.
+- **No tool asks to be loaded upfront.** The server sets no `anthropic/alwaysLoad`, so a session that never uses the gate pays nothing for its tool definitions, and one that does pays a single lookup.
 - **`load_instructions` returns the instructions word for word,** the same text the server sends when a client connects, so there is one guide and never two to keep in step. An agent calls it when a `hint` sends it there, or whenever it lacks the details.
 - **A test pins the sizes,** as described in [testing.md](testing.md#sizes-of-the-guidance), so guidance that grows fails CI instead of costing quietly on every turn.
 - **It guides; it never enforces.** Every rule it describes is also checked by the layer, as ground rule 1 in [README.md](README.md) says.

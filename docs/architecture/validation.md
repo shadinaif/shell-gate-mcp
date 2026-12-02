@@ -14,11 +14,14 @@ Both are written to the audit log, each with what was wrong, and `shell-gate log
 3. **Pack** (denial). The command's pack has its entry in `packs.lock` and, when it was installed from git, still matches its hash, as described in [commands.md](commands.md#installing-a-pack).
 4. **Manifest** (denial). `command.yaml` loads and is valid, as described in [commands.md](commands.md); otherwise the command is broken.
 5. **Disabled** (denial). A command that a local override sets to `disabled` is refused, as described in [commands.md](commands.md#local-overrides).
-6. **Schema and target name** (error). `args` is validated against the manifest's JSON Schema, and `target` names a known target, or is left out with a `default_target` set. Both are checked together, so one answer names every problem in either.
+6. **Size, schema and target name** (error). `args`, as compact JSON, fits the command's size limit, as described in [configuration.md](configuration.md#limits), and is validated against the manifest's JSON Schema, and `target` names a known target, or is left out with a `default_target` set. Both are checked together, so one answer names every problem in either.
 7. **Target allowed** (denial). The target is one the command may run on, as described in [targets.md](targets.md). The denial names the targets that are allowed.
-8. **Validator** (denial). The validator named in the command's `validate` field, if it has one, accepts the arguments.
-9. **Execution.** A command whose execution is `manual` waits for approval, as described in [approvals.md](approvals.md).
-10. **Log, then run.** The request is written to the audit log, and only then does the job start. When the entry cannot be written, the request is denied, and the failure is reported on the server's console.
+8. **Active jobs** (denial). The token has fewer active jobs, running or waiting for approval, than its limit, 20 unless `limits.active_jobs_per_token` says otherwise, as described in [configuration.md](configuration.md#limits). The denial says how many are active.
+9. **Validator** (denial). The validator named in the command's `validate` field, if it has one, accepts the arguments.
+10. **Log.** The request is written to the audit log. When the entry cannot be written, the request is denied, and the failure is reported on the server's console.
+11. **Approval.** A command whose execution is `manual` waits for a person, as described in [approvals.md](approvals.md). An `auto` command goes straight to step 13.
+12. **Check again.** After an approval, the pack's hash, the effective execution and the target group are compared with what was recorded at step 10. If any of them changed, the job ends as `cancelled`, as described in [approvals.md](approvals.md#while-a-job-waits).
+13. **Run.** The job starts.
 
 Every check that needs no pack code comes before the validator, so a validator never runs for a request that would be refused anyway.
 
@@ -56,7 +59,6 @@ if __name__ == '__main__':
 - **Timeout.** A validator that runs longer than 5 seconds is killed, and the request is denied: `validator timed out after 5 s`. The engineer can change the limit, up to 30 seconds, with `defaults.validator_timeout_s`, described in [configuration.md](configuration.md#defaults).
 - **Fail closed.** A crash, a timeout, or a non-zero exit all deny the request. A non-zero exit with nothing on stderr is denied with `validator exited <code> without giving a reason`, pointing at the validator.
 - **Accept or reject, never modify.** A validator cannot change the arguments. The arguments the agent sent are the ones that are validated, logged and run.
-- **No live checks on the server, for now.** Validators decide from the arguments and from local data only. They do not query the target server. The command itself reports what is missing when it runs: for example, `lxc` reports a missing instance.
 
 ### What a validator gets
 
@@ -83,12 +85,12 @@ commands/
 ```
 
 - **Only at the root of a namespace.** A `_helpers/` inside a group or a command folder is refused at startup.
-- **No sharing between namespaces.** A validator's `PYTHONPATH` reaches only its own namespace, so `_helpers` always means that namespace's helpers. Python cannot stop a validator from loading other files on purpose (see the last section), so a unit test also checks that no validator or helper reaches into another namespace.
+- **No sharing between namespaces.** A validator's `PYTHONPATH` reaches only its own namespace, so `_helpers` always means that namespace's helpers. Python cannot stop a validator from loading other files on purpose (see the last section), so a pack's own tests can check that no validator or helper reaches into another namespace.
 - **The guard class comes from shell-gate-mcp itself,** not from a file in each pack, so every pack uses the same guard and no copy can drift.
 - **Importable Python only.** Helpers hold data and pure functions, such as `PROTECTED` and `is_protected(name)`.
 - **No side effects.** No SSH, no network, no writes. That keeps helpers fast, predictable and easy to test.
 - **Never a command.** The `_` prefix keeps `_helpers` out of the command listing, and the name pattern makes it impossible to run.
-- **Editing a helper changes every validator that imports it,** on the next call. Helpers therefore have their own unit tests.
+- **Editing a helper changes every validator that imports it,** on the next call. Helpers therefore deserve unit tests of their own, in the pack.
 
 ### Usage lists: every helper knows who uses it
 
@@ -105,12 +107,12 @@ When someone edits a helper, they need to know exactly which commands the change
 
 The guard class is called `UsedBy`, because it records which commands use a helper. A name such as `AllowedCommands` was rejected: it reads like a permission, and would invite trusting the list as a security boundary, which it is not.
 
-### Tests that keep the lists honest
+### Checking the guards and the lists
 
-1. **Every helper declares a guard.** A unit test parses each module in every `_helpers/` (except `__init__.py`) and fails if it does not create a guard instance at module level.
-2. **Every list is exact.** A unit test parses every validator with `ast`, follows its imports through `_helpers/`, including indirect ones, and asserts that each helper's YAML lists exactly the commands that use it. A missing entry fails the test, and so does a stale one, for a command that no longer uses the helper. The runtime guard can only catch missing entries; this test catches both.
-3. **Every name in a list is a real command in the helper's own namespace.**
-4. **No namespace reaches into another.** A unit test parses every validator and helper and fails if one imports, adds to `sys.path`, or loads by path anything from another namespace.
+- **The engine checks that every helper declares its guard.** At startup, and in `pack install` and `pack update`, it searches each module in every `_helpers/`, except `__init__.py`, for the line `USED_BY = UsedBy(__file__)`. It searches the text and never loads the helper. A helper without that line is reported like any other startup problem, so a missing guard is caught before the first call.
+- **A declaration the search finds but Python never runs,** such as one inside a comment or in code that is never reached, passes the check. That is the pack author's mistake: the check is there to catch a forgotten guard early, not to read the code.
+- **Every name in a list is a real command in the helper's own namespace,** which startup also checks.
+- **Everything else is for the pack's own tests,** written at its author's choice, and the engine runs none of them. For example: that every list is exact, by parsing every validator with `ast` and following its imports through `_helpers/`, so that a stale entry, for a command that no longer uses the helper, is caught as well as a missing one; and that no validator or helper imports, adds to `sys.path`, or loads by path anything from another namespace. The runtime guard catches only missing entries.
 
 ## Python imports are not a sandbox
 

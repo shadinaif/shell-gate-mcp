@@ -1,6 +1,6 @@
 # Commands
 
-A command is a folder. The server's code never lists commands: it reads them from disk, so a new or changed command needs no code change and no restart. Commands arrive in packs, installed and updated with `shell-gate pack`, as described in [Installing a pack](#installing-a-pack); only a local pack is edited in place.
+A command is a folder in `commands/`, which sits next to the configuration file in use, `~/.config/shell-gate/commands/` by default, as described in [configuration.md](configuration.md#written-by-hand-only). The server's code never lists commands: it reads them from disk, so a new or changed command needs no code change and no restart. Commands arrive in packs, installed and updated with `shell-gate pack`, as described in [Installing a pack](#installing-a-pack); only a local pack is edited in place, and an edit to it is checked when its command is next called, and in full at the next start.
 
 A command can run anything the user it runs as can run on its target: a server reached over SSH, or the laptop itself, as described in [targets.md](targets.md). The examples here use `lxc` only as examples: real command packs live in their own repositories, not in this one.
 
@@ -73,6 +73,7 @@ homepage: https://github.com/example/lxd-pack
 | `authors` | Required. A list of names. |
 | `license` | Required. An SPDX license identifier, such as `Apache-2.0`. |
 | `homepage` | Optional. Where the pack comes from. |
+| `max_args_kb` | Optional. A lower limit on the size of its commands' `args`, at most the instance's `limits.max_args_kb`, as described in [configuration.md](configuration.md#limits). |
 
 Any other field is refused, and so is a namespace without a `pack.yaml`.
 
@@ -126,12 +127,14 @@ Install lxd 0.2.0? [y/N]
 ```
 
 - The new version is fetched into a staging folder first. Nothing in `commands/` changes until the person says yes.
+- **Every startup check runs before the review,** on `commands/` as it would be with the staged pack in place, together with the configuration, as listed in [failure-handling.md](failure-handling.md#at-startup-refuse-to-start). Any problem is listed, and nothing is installed, so a pack that installs is always one the server can start with.
+- **The summary and the diff show a pack's files escaped:** control characters, escape sequences and invisible or direction-changing characters appear as escapes such as `\x1b` and `\u202e`, so no line of a pack can hide itself, or another line, in the very review where its author is trusted. Ordinary text, letters that are not ASCII included, is shown as it is.
 - The summary lists what matters for safety: new and removed commands, execution changes (a command that becomes `auto` is marked), every local override that now changes what the pack's author chose, and changed scripts, validators and helpers. The full diff follows.
 - **Every review says what the pack can reach:** its scripts run on its commands' targets, and its validators and helpers run on the laptop with the layer's own rights.
 - **A first install is reviewed too.** It has no earlier version to compare with, so it lists every command with its execution, marking the `auto` ones because they run without a human, and every file can be shown in full before the yes.
 - On a yes, the staged folder replaces the old one in a single step, and the lock file is updated. A running server never sees half a pack.
 
-**Same name.** Installing a pack whose name is already taken is refused, and the refusal names the installed pack that holds the name. An installed pack is never overwritten by a different one. Installing a pack under another name is on the [roadmap](../roadmap/install-under-another-name.md); until then, having both means forking one pack and changing its name.
+**Same name.** Installing a pack whose name is already taken is refused, and the refusal names the installed pack that holds the name. An installed pack is never overwritten by a different one. A pack is never installed under another name: having both means forking one pack and changing its name.
 
 **Removing and listing.**
 
@@ -150,7 +153,7 @@ Installing a pack means trusting its author with the whole gate. Its scripts run
 
 ## Local overrides
 
-The engineer can change how a pack's commands run on this laptop without editing the pack's files, through `command_overrides` in the instance's configuration file. `command_overrides` holds one sub-section per kind of override: `execution`, below, and `targets`, described in [targets.md](targets.md#who-may-run-where-groups). Others can be added later.
+The engineer can change how a pack's commands run on this laptop without editing the pack's files, through `command_overrides` in the instance's configuration file. `command_overrides` holds one sub-section per kind of override: `execution`, below, `targets`, described in [targets.md](targets.md#who-may-run-where-groups), and `max_args_kb`, which sets the size limit on `args` for a pack or a command, higher or lower than the pack's own, as described in [configuration.md](configuration.md#limits). Others can be added later.
 
 ```yaml
 command_overrides:
@@ -201,6 +204,7 @@ validate: validate_args.py
 | `exec` | A single command, as a list. Exactly one of `exec` and `script` is required. |
 | `script` | The file name of a script, for multi-step commands. Exactly one of `exec` and `script` is required. |
 | `validate` | Optional. The file name of the command's argument validator, described in [validation.md](validation.md). |
+| `max_args_kb` | Optional. A lower limit on the size of the command's `args`, beating its pack's, at most the instance's `limits.max_args_kb`, as described in [configuration.md](configuration.md#limits). |
 
 The example sets `timeout_s` because restarting an instance should never take the default's time; a command that is fine with the default leaves it out.
 
@@ -230,6 +234,8 @@ SSH does not pass a list of arguments to the server. It joins them into one stri
 1. **Strict patterns in the schemas,** so dangerous characters never pass validation.
 2. **Every element is quoted with `shlex.quote`** before it goes into the SSH command, in case a pattern is ever too loose.
 
+Quoting stops a value from becoming a second *shell* command, but not from becoming an *option* of the program it is given to. A value starting with `-`, such as `--force`, `-delete` or `--rsh=…`, reaches the program as an option, in an `exec` slot or a script's `ARG_` variable alike. The engine does not refuse it: keeping it out is the pack's job, through its schema patterns or its validator. A pack is trusted as a whole, or not installed.
+
 ## Scripts: several steps
 
 A script is for commands that need more than one `lxc` call, or a bit of logic:
@@ -242,10 +248,10 @@ lxc exec "$ARG_INSTANCE" -- apt-get update
 lxc exec "$ARG_INSTANCE" -- apt-get -y upgrade
 ```
 
-**How it runs.** Nothing is installed on the server. The layer reads the script on the laptop and sends it over SSH to the server's `bash` on standard input:
+**How it runs.** Nothing is installed on the server. The layer reads the script on the laptop and sends it over SSH on standard input, with its arguments in the command line. A short wrapper on the other end saves it in the job's folder and, once all of it has arrived, runs it detached with `bash`, as described in [targets.md](targets.md#a-remote-command-runs-detached):
 
 ```
-ssh <server> "ARG_INSTANCE='web' bash -s" < commands/lxd/apt-upgrade/run.sh
+ssh <server> "ARG_INSTANCE='web' /usr/bin/bash -c '<wrapper>'" < commands/lxd/apt-upgrade/run.sh
 ```
 
 On a `self` target, the script runs with the laptop's own `bash`, as the target's `run_as` user, with the same `ARG_` variables and an environment the layer sets itself, as described in [targets.md](targets.md#the-laptop-as-a-target-self).
