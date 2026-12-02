@@ -9,7 +9,7 @@ The layer sends every command through one runner per protocol. Tests check it at
 In unit tests, a fake runner takes the real one's place and records exactly what would have been sent: the full `ssh` command line with every forced option, the quoted arguments, and the script on standard input. The tests assert on that record, for example:
 
 - Every element is quoted, so `web; rm -rf /` arrives as one harmless argument.
-- `-F none`, `IdentitiesOnly=yes`, `GlobalKnownHostsFile=/dev/null` and `PermitLocalCommand=no` are always there, and a target with `ssh_config_host` gets only its `HostName`, `Port`, `User` and `ProxyJump`.
+- `-F none`, `IdentitiesOnly=yes`, `GlobalKnownHostsFile=/dev/null` and `PermitLocalCommand=no` are always there, and a target with a `jump` reaches its jump host with the jump host's own key and the same options.
 - A script arrives with its `ARG_` variables and nothing else, and on a `self` target with only those, `HOME` and the fixed `PATH`, through `env -i`.
 
 They are fast, need no network, and run on Linux and macOS alike.
@@ -20,9 +20,12 @@ A throwaway OpenSSH server in a container, with a `shellgate` user, a `restrict,
 
 - A changed host key is refused before anything runs, and so is a host key found only in the system's `/etc/ssh/ssh_known_hosts`.
 - A key used from the wrong address is refused.
-- A dropped connection ends the job as `lost`.
+- A dropped connection does not stop the command, and the layer follows the job again once it reconnects.
+- A server stopped and started again while a job runs follows the same job on from where it stopped.
+- A job runs, is followed and is cleaned up in a `job_dir` whose name contains a space.
+- A command still running when its `timeout_s` passes, with the target out of the layer's reach, is stopped by the wrapper on the target.
 - `cancel_job` and `timeout_s` really stop the command on the server, and `kill_confirmed` says so.
-- A script really runs through `bash -s`.
+- A script really arrives whole, and runs detached, and a connection that drops while it is sent never runs half of it.
 
 These run on Linux CI. The container is only test equipment, never a way of running the layer.
 
@@ -32,14 +35,14 @@ Real packs live in their own repositories, so the engine's tests bring their own
 
 - **One sample pack uses every feature once:** an `exec` command, a script, a validator with a helper and its usage list, a command that ends within `wait_s`, one that does not, and a `manual` one. Every startup and runtime check has a real command to run against.
 - **Its commands are harmless,** such as `echo` and `true`. It is never installed anywhere and never published, so nobody mistakes it for a real pack.
-- **A set of packs is broken in exactly one way each,** one for every startup check, such as a `command.yaml` naming a missing validator, a schema without `additionalProperties: false`, or a helper whose usage list leaves a command out. Each test asserts that startup refuses it with that check's exact message.
+- **A set of packs is broken in exactly one way each,** one for every startup check, such as a `command.yaml` naming a missing validator, a schema without `additionalProperties: false`, or a helper without its `USED_BY` line. Each test asserts that startup refuses it with that check's exact message.
 - **One pack has several problems at once,** and its test asserts that startup reports every one of them, not only the first.
 
 ### A client that cuts answers or gives up
 
 - **A unit test checks that every block of output lines ends with its `[end: line N]`,** and that `cursor`, `done` and `truncated` come after the block in every answer.
 - **The scripted end-to-end client also cuts answers on purpose,** at fewer characters than the server sends, as a client with a lower limit would. It checks that each cut answer has lost its end line and its `cursor`, so nothing in it claims a full page.
-- **It also drops the connection on purpose** right after sending a `run_command`, then checks that the job still runs and that `list_jobs(status="active")` shows it, which is what an agent is told to check before retrying.
+- **It also drops the connection on purpose** right after sending a `run_command`, once for a job that ends within seconds and once for one that does not, and checks that `list_jobs(statuses=["succeeded", "running", "pending_approval"])` shows the job both times, which is what an agent is told to check before retrying.
 
 ### Sizes of the guidance
 

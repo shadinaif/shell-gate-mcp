@@ -10,6 +10,4 @@
 | **Discord** | A bot connects out through its gateway, with buttons | Blocked in several countries |
 | **ntfy**, self-hosted | A notification app with buttons, answered through your own ntfy server | The server needs access control, or anyone who knows the topic can answer |
 
-Ruled out unless something changes, because they need a public address that connects in to the laptop, or have no bot interface: WhatsApp, Microsoft Teams, Signal, and email, whose sender can be forged.
-
 **Channels written by others:** a Python plugin interface, so a channel can ship as its own package. It needs care, because a channel sits on the approval path: how such a package is trusted, reviewed and turned on is the question to settle first.

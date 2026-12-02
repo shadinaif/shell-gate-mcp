@@ -1,6 +1,6 @@
 # Decisions
 
-Each entry records what was decided, why, and what was rejected. Entries are grouped by topic, and each states the current decision: when a decision changes, its entry is rewritten, and git history keeps the earlier wording.
+Each entry records what was decided and why. It also records what was rejected, where something was weighed, and, where something is set aside for later, where it sits on the roadmap. Entries are grouped by topic, and each states the current decision: when a decision changes, its entry is rewritten, and git history keeps the earlier wording.
 
 ## Scope and records
 
@@ -16,9 +16,9 @@ Each entry records what was decided, why, and what was rejected. Entries are gro
 
 *2026-11-16*
 
-- **Decision:** features and tasks set aside for later each get a file in `docs/roadmap/`, with what they are, why they wait, and any design discussed so far. A roadmap entry is not a decision: when one is picked up, it becomes a planning task, its decisions go into the architecture docs, and its roadmap file is removed.
+- **Decision:** features and tasks set aside for later each get a file in `docs/roadmap/`, with what they are, why they wait, and any design discussed so far. A roadmap entry is not a decision: when one is picked up, its decisions go into the architecture docs and this file, and its roadmap file is removed.
 - **Why:** an idea set aside must not be lost, and must not be mistaken for something decided.
-- **Rejected:** a "Later" section in `planning-tasks.md`, which mixed work for the first release with work after it.
+- **Rejected:** a "Later" section in the list of planning tasks, which mixed work for the first release with work after it.
 
 ### 3. This repository is the engine; packs live in their own repositories
 
@@ -50,9 +50,10 @@ Each entry records what was decided, why, and what was rejected. Entries are gro
 
 *2026-11-16*
 
-- **Decision:** the first release supports Linux and macOS. On any other system, startup refuses before any other check. Windows is on the roadmap.
+- **Decision:** the first release supports Linux and macOS. On any other system, startup refuses before any other check.
 - **Why:** several guarantees rest on Unix behaviour that both systems share: owner-only file permissions, `exec` passing a real list of arguments, `sudo -u` and `bash` for the `self` target, and the network reasoning behind `allow_from`. Supporting macOS costs docs, setup scripts and testing, not a new design. Running half-checked on a system the layer was not built for would break "nothing silent".
-- **Rejected:** Windows in the first release, which would reopen the design of `exec`, the `self` target and the permission checks; running the layer in Docker to cover other systems, which hides the agent's address from `allow_from` and turns the `self` target into the container.
+- **Rejected:** running the layer in Docker to cover other systems: Docker Desktop usually shows the server Docker's own gateway address instead of the agent's, so `allow_from` stops meaning anything; the `self` target becomes the container, not the laptop; mounted keys and configuration carry permissions Docker Desktop imitates, so the owner-only checks say nothing true about the real files; on Linux, Docker writes its own firewall rules, so a published port is reachable even where `ufw` should block it; anyone who can run `docker` on the laptop can read the keys inside the container; and Docker Desktop needs a paid licence for larger companies.
+- **Roadmap:** Windows, which would reopen the design of `exec`, the `self` target and the permission checks, in [windows.md](../roadmap/windows.md).
 
 ### 7. On macOS the docs use UTM, and the VM gets a fixed address on both systems
 
@@ -76,25 +77,27 @@ Each entry records what was decided, why, and what was rejected. Entries are gro
 
 *2026-11-16*
 
-- **Decision:** the agent reaches the layer as an MCP server. Every command runs as a job with an id, and the agent follows a job that has not ended with that id. A job belongs to the token that started it: `list_jobs` shows only the caller's jobs, and any other token's job answers `no such job`, like an unknown id. Job ids carry a random part. Sharing jobs between tokens is on the roadmap.
-- **Why:** job ids give the agent the output of long commands in steps, while they run, without a single long tool call. MCP also gives typed tool schemas, and works from any MCP client, including those that have no shell. Each client has its own token, so one client must not see, read or cancel another's work, nor guess its ids.
-- **Rejected:** jobs every token can see and stop; sequential job ids; a small CLI that the agent runs through its shell tool in the background. It would have given live output and pipes, but job ids cover the same need inside MCP.
+- **Decision:** the agent reaches the layer as an MCP server. Every command runs as a job with an id, and the agent follows a job that has not ended with that id.
+- **Why:** job ids give the agent the output of long commands in steps, while they run, without a single long tool call. MCP also gives typed tool schemas, and works from any MCP client, including those that have no shell.
+- **Rejected:** a small CLI that the agent runs through its shell tool in the background. It would have given live output and pipes, but job ids cover the same need inside MCP.
 
 ### 10. One MCP server
 
 *2026-11-16*
 
 - **Decision:** one server exposes every tool.
-- **Why:** one process, one whitelist, one log and one set of client tokens, and shared job state for the job tools. Several servers on the same laptop with the same SSH keys would add no security.
+- **Why:** one process, one whitelist, one log and one set of client tokens, and one place for every job. Several servers on the same laptop with the same SSH keys would add no security.
 - **Rejected:** one server per group of tools. A second server is justified only by a second environment with its own keys.
 
 ### 11. The MCP server listens on one address, admits listed clients only, and gives each client its own token
 
 *2026-11-16*
 
-- **Decision:** the `listen` section requires an `address` on one of the laptop's own network interfaces, never one that listens everywhere, and takes a port that defaults to 8750; a taken port stops startup. `allow_from` is required and lists the exact client addresses; any other address, and any request with an `Origin` header, is refused before its token is checked. Refused connections are logged one by one up to 60 a minute, and past that by one line a minute saying how many more there were, from where and why. TLS is a required choice, `disabled` or a certificate, with `shell-gate tls init` in the first release. Each client has its own named token of 256 random bits, kept on the laptop only as a hash, revoked by name, with no expiry and no grace period on rotation. The firewall is outside the project: the docs do not cover it, and the layer never changes it.
+- **Decision:** the `listen` section requires an `address` on one of the laptop's own network interfaces, never one that listens everywhere, and takes a port that defaults to 8750. A loopback address, for a client on the laptop itself, is allowed for development and testing, and startup warns about it on the console and in the audit log; a taken port stops startup. `allow_from` is required and lists the exact client addresses; any other address, and any request with an `Origin` header, is refused before its token is checked. Refused connections are logged one by one up to 60 a minute, and past that by one line a minute saying how many more there were, from where and why. TLS is a required choice, `disabled` or a certificate, with `shell-gate tls init` in the first release; its private key must be readable only by its owner, as `tls init` writes it. Each client has its own named token of 256 random bits, kept on the laptop only as a hash, revoked by name, with no grace period on rotation. The firewall is outside the project: the docs do not cover it, and the layer never changes it.
 - **Why:** Linux and macOS accept traffic for their own addresses on any network card, so a private address alone does not keep other machines out, and a check the layer enforces itself holds whatever the firewall does. Another VM on the same network can take a token sent in plain HTTP, so the choice must be made knowingly. An `Origin` header comes only from a browser, so refusing it stops a web page from reaching the server through DNS rebinding. Named tokens tell the log which client acted and let one client be cut off alone. A machine outside `allow_from` could otherwise send refusals faster than the disk can hold them, and stop every job through "no log, no run". Setting up a firewall is operations work the server does not depend on, and every system and VM tool needs its own rules and warnings.
-- **Rejected:** a default listen address; picking another port when one is taken; plain HTTP or TLS by default; one shared token; storing tokens in plain text; the layer changing the firewall; a required firewall, whose silent failures, such as rules lost on reboot, make it a poor only layer; guiding a firewall step in the docs; a line for every refused connection, without a limit.
+- **Trade-off accepted:** a client on the laptop that runs as the layer's own user can reach everything the layer can, and over TCP the layer cannot tell which user connects. An engineer may still want to try the server before setting up a VM, so it is allowed, never quietly.
+- **Rejected:** refusing loopback addresses, which makes a VM necessary just to try the server; a rule that a client on the laptop must run as another user, which the layer cannot check; a default listen address; picking another port when one is taken; plain HTTP or TLS by default; one shared token; storing tokens in plain text; the layer changing the firewall; a required firewall, whose silent failures, such as rules lost on reboot, make it a poor only layer; guiding a firewall step in the docs; a line for every refused connection, without a limit.
+- **Roadmap:** token expiry, in [token-expiry.md](../roadmap/token-expiry.md).
 
 ### 12. The `listen` check finds the laptop's addresses with `psutil`
 
@@ -108,13 +111,21 @@ Each entry records what was decided, why, and what was rejected. Entries are gro
 
 *2026-11-16*
 
-- **Decision:** the server uses the official `mcp` Python SDK's low-level server and the Streamable HTTP transport. `allow_from`, the `Origin` check, the token check and TLS run in front of the SDK. The server offers no OAuth discovery, so a client that would try OAuth first always sends its configured token. The project promises that the server follows the MCP specification, apart from authenticating with a fixed bearer token per client, and that nothing the agent reads is written for one client; it promises no particular client, including the one it is developed with.
-- **Why:** the official SDK follows the spec first, and its low-level server takes the layer's own schemas exactly, with `additionalProperties: false` everywhere. Keeping access checks in front of it means no SDK code decides who gets in. How a client sends headers, passes instructions, shortens answers or times out is its own and changes between its versions, so a promise that a client works would be one the project cannot keep.
-- **Rejected:** promising named clients, even after testing them; FastMCP 2, a larger framework whose auth and middleware the layer would mostly turn off; writing the protocol ourselves, which means following every spec revision alone.
+- **Decision:** the server uses the official `mcp` Python SDK's low-level server and the Streamable HTTP transport. `allow_from`, the `Origin` check, the token check and TLS run in front of the SDK. The server offers no OAuth discovery, so a client that would try OAuth first always sends its configured token.
+- **Why:** the official SDK follows the spec first, and its low-level server takes the layer's own schemas exactly, with `additionalProperties: false` everywhere. Keeping access checks in front of it means no SDK code decides who gets in.
+- **Rejected:** FastMCP 2, a larger framework whose auth and middleware the layer would mostly turn off; writing the protocol ourselves, which means following every spec revision alone.
+
+### 14. The project promises the MCP specification and client-neutral guidance, and no particular client
+
+*2026-11-16*
+
+- **Decision:** the server follows the MCP specification, apart from authenticating with a fixed bearer token per client, and nothing the agent reads is written for one client. No particular client is promised, including the one the project is developed with.
+- **Why:** how a client sends headers, passes instructions, shortens answers or times out is its own and changes between its versions, so a promise that a client works would be one the project cannot keep.
+- **Rejected:** promising named clients, even after testing them.
 
 ## Commands and packs
 
-### 14. One `run_command` tool, with commands defined as folders
+### 15. One `run_command` tool, with commands defined as folders
 
 *2026-11-16*
 
@@ -123,15 +134,16 @@ Each entry records what was decided, why, and what was rejected. Entries are gro
 - **Rejected:** one MCP tool per operation. It would have given each operation its own schema and its own permission rule in the client, but every new command would have meant a code change.
 - **Trade-off accepted:** MCP clients' per-tool permissions cover `run_command` as a whole. Discovery goes through `list_packs()`, `list_commands()` and `describe_command()`, and the layer's execution checks are the gate.
 
-### 15. Arguments are always named, typed and closed
+### 16. Arguments are always named, typed and closed
 
 *2026-11-16*
 
-- **Decision:** every argument is named, every schema sets `additionalProperties: false` at every level, and object arguments are always typed models, never free-form. An argument's name matches `^[a-z][a-z0-9_]*$`. A command receives every value as text: a string as it is, an integer in decimal, a boolean as `true` or `false`, in `exec` placeholders and `ARG_` variables alike, and an array or an object as compact JSON in its `ARG_` variable only. An `exec` placeholder names a required string, integer or boolean argument.
-- **Why:** a misspelled argument must fail rather than be ignored, and a free-form object would let the agent set keys the whitelist never allowed. The name rule makes every argument a valid `ARG_` variable. One fixed way to write each type means a pack behaves the same on every laptop, and JSON is the one form a script can read back exactly. An array spread over several `exec` elements could slip in an item that reads as an option, so lists go to scripts, which can check each item.
-- **Rejected:** arguments limited to strings, integers and booleans, which would drop typed objects; an array placeholder in `exec` that expands to one element per item.
+- **Decision:** every argument is named, every schema sets `additionalProperties: false` at every level, and object arguments are always typed models, never free-form. An argument's name matches `^[a-z][a-z0-9_]*$`. A `run_command`'s `args` may be at most 64 KB as compact JSON, or `limits.max_args_kb`; a pack or a command may set a lower limit, never a higher one, and the engineer may set any limit for a pack or a command through `command_overrides.max_args_kb`. The server refuses any request larger than 1 MB, or `limits.max_request_kb`, before it reaches the MCP SDK. A command receives every value as text: a string as it is, an integer in decimal, a boolean as `true` or `false`, in `exec` placeholders and `ARG_` variables alike, and an array or an object as compact JSON in its `ARG_` variable only. An `exec` placeholder names a required string, integer or boolean argument.
+- **Why:** a misspelled argument must fail rather than be ignored, and a free-form object would let the agent set keys the whitelist never allowed. The name rule makes every argument a valid `ARG_` variable. One fixed way to write each type means a pack behaves the same on every laptop, and JSON is the one form a script can read back exactly. An array spread over several `exec` elements could slip in an item that reads as an option, so lists go to scripts, which can check each item. A size limit keeps any argument within a target's command line, the audit log and a validator's input, and the request limit keeps anything oversized from reaching the server's handlers at all.
+- **Trade-off accepted:** a value that starts with `-` reaches a command as an option if the pack's schema and validator allow it, in an `exec` slot or a script alike. Keeping it out is the pack's job; the engine adds no rule of its own, since a pack is trusted as a whole, or not installed.
+- **Rejected:** the engine refusing any value that starts with `-`; requiring a pattern or a list of values on every string slot; putting `--` before the slots, which some programs do not understand; size limits left to each pack's schema, which a pack may not set; a pack or a command raising the instance's limit on its own, which only the engineer may do; arguments limited to strings, integers and booleans, which would drop typed objects; an array placeholder in `exec` that expands to one element per item.
 
-### 16. Command names are dotted paths that start with a namespace
+### 17. Command names are dotted paths that start with a namespace
 
 *2026-11-16*
 
@@ -139,16 +151,15 @@ Each entry records what was decided, why, and what was rejected. Entries are gro
 - **Why:** namespaces let command packs sit side by side without name clashes, and groups keep a large pack organised. Mapping names one-to-one to folders means the name alone says where a command lives.
 - **Rejected:** names without a namespace; folders that are both a command and a group.
 
-### 17. Every namespace is a pack, installed from a pinned source, locked and reviewed
+### 18. Every namespace is a pack, installed from a pinned source, locked and reviewed
 
 *2026-11-16*
 
-- **Decision:** each namespace folder is a command pack and holds a `pack.yaml` with its name, version, description, authors, license and, optionally, a homepage. The name must equal the folder's name. A person on the laptop installs, updates and removes packs with `shell-gate pack`; the agent never gets a tool for it. A pack comes from a git repository at a tag or a commit, optionally from a subfolder, or from a local path. Branches are refused, and a tag is recorded as its commit. `commands/packs.lock` records every pack's source, commit, version and hash, and a pack installed from git must match its hash or the server refuses to start; local packs are marked as local and skip that check. While the server runs, a pack whose folder and lock entry disagree, such as a folder copied in or deleted by hand, is refused, and so are its commands. Installs and updates are fetched into a staging folder, summarised with the safety-relevant changes and with what the pack can reach, shown as a full diff, and applied in one step only after a yes. A pack holds only folders and regular files with a single hard link, never a symbolic link. Installing a pack whose name is already taken is refused, naming the installed pack that holds it; an installed pack is never overwritten by a different one. Every audit entry records the pack's name and version and a hash of the whole pack folder.
+- **Decision:** each namespace folder is a command pack and holds a `pack.yaml` with its name, version, description, authors, license and, optionally, a homepage. The name must equal the folder's name. A person on the laptop installs, updates and removes packs with `shell-gate pack`; the agent never gets a tool for it. A pack comes from a git repository at a tag or a commit, optionally from a subfolder, or from a local path. Branches are refused, and a tag is recorded as its commit. `commands/packs.lock` records every pack's source, commit, version and hash, and a pack installed from git must match its hash or the server refuses to start; local packs are marked as local and skip that check. While the server runs, a pack whose folder and lock entry disagree, such as a folder copied in or deleted by hand, is refused, and so are its commands. Installs and updates are fetched into a staging folder, pass every startup check together with the rest of `commands/` and the configuration, or are refused with every problem listed, and are then summarised with the safety-relevant changes and with what the pack can reach, shown as a full diff, and applied in one step only after a yes. A pack holds only folders and regular files with a single hard link, never a symbolic link. Installing a pack whose name is already taken is refused, naming the installed pack that holds it; an installed pack is never overwritten by a different one. Every audit entry records the pack's name and version and a hash of the whole pack folder.
 - **Why:** a pack is meant to be shared and installed as a whole, so it needs a name and a version people can pin and report. An installation must be repeatable and checkable, edits to an installed pack must not run unnoticed, and installing a pack is where trust in its author is given, so that moment needs a real review. Pack files write full command names, such as `lxd.apt-upgrade` in a usage list, so renaming a pack makes every name it writes go stale unless the installer rewrites them, and an installer that rewrites code changes what was reviewed. A clash is rare, and a fork with its own name covers it. A link would let a pack's script or validator be a key or any other file outside the pack.
-- **Rejected:** packs without a metadata file; installing from branches; a lock file that is strict for local packs too; updates without a built-in review.
-- **Rejected for now:** installing a taken name under another name with `--as`, either rewriting the names or with names relative to the pack, which would need no rewriting but changes usage lists and `LAYER_COMMAND`. Both are on the [roadmap](../roadmap/install-under-another-name.md).
+- **Rejected:** packs without a metadata file; installing from branches; a lock file that is strict for local packs too; updates without a built-in review; installing a taken name under another name, such as with `--as`, whether by rewriting the names, which changes code after it was reviewed, or with names relative to the pack, which changes usage lists and `LAYER_COMMAND`.
 
-### 18. A pack that a local override names cannot be removed
+### 19. A pack that a local override names cannot be removed
 
 *2026-11-16*
 
@@ -156,7 +167,7 @@ Each entry records what was decided, why, and what was rejected. Entries are gro
 - **Why:** startup refuses an override that names something that does not exist, so that a misspelled override can never quietly do nothing. Removing the pack anyway would leave the server unable to start, far from the step that caused it.
 - **Rejected:** removing the pack and warning about the leftover overrides; deleting the overrides along with the pack, which would change the person's own configuration without asking.
 
-### 19. `command.yaml` names the script and the validator
+### 20. `command.yaml` names the script and the validator
 
 *2026-11-16*
 
@@ -164,15 +175,15 @@ Each entry records what was decided, why, and what was rejected. Entries are gro
 - **Why:** with fixed file names, a deleted or misspelled validator makes a command quietly run with no validation, and a validator copied into the wrong folder starts checking a command nobody chose. Named files make every such mistake fail loudly, and `command.yaml` alone tells what a command runs and what checks it.
 - **Rejected:** fixed file names such as `run.sh` and `validate_args.py`; naming one file and finding the other by a fixed name.
 
-### 20. A command's execution is `manual` or `auto`, and the engineer can override it either way
+### 21. A command's execution is `manual` or `auto`, and the engineer can override it either way
 
 *2026-11-16*
 
-- **Decision:** `command.yaml`'s `execution` is `manual`, which waits for a person to approve it, or `auto`, which runs as soon as the agent asks. The instance configuration's `command_overrides` holds one sub-section per kind of override, `execution` and `targets`. `execution` sets `manual`, `auto` or `disabled` for a whole pack or a single command; a command's entry beats its pack's, which beats the pack's own `command.yaml`. An override can switch a `manual` command to `auto` as well as the other way round. `disabled` exists only as an override. `list_commands()` and `describe_command()` show the agent only the effective execution. The audit log records whether an override set it, and `pack update` lists every override that changes what the new version's author chose.
+- **Decision:** `command.yaml`'s `execution` is `manual`, which waits for a person to approve it, or `auto`, which runs as soon as the agent asks. The instance configuration's `command_overrides` holds one sub-section per kind of override, `execution`, `targets` and `max_args_kb`. `execution` sets `manual`, `auto` or `disabled` for a whole pack or a single command; a command's entry beats its pack's, which beats the pack's own `command.yaml`. An override can switch a `manual` command to `auto` as well as the other way round. `disabled` exists only as an override. `list_commands()` and `describe_command()` show the agent only the effective execution. The audit log records whether an override set it, and `pack update` lists every override that changes what the new version's author chose.
 - **Why:** `manual`, `auto` and `disabled` say plainly how a command runs. The laptop is the engineer's, and the configuration file lives where the agent can never write, so the engineer decides how each command runs; making every change visible to the person keeps that decision from going unnoticed. The agent behaves the same whoever set the execution, so telling it would cost tokens on every listing for nothing. A general `command_overrides` leaves room for other kinds of override.
 - **Rejected:** overrides that can only make a pack stricter; no overrides at all; a section named `restrictions`; the values `approve` and `off`, which each read the wrong way; showing the agent which commands an override changed.
 
-### 21. `timeout_s` is optional, with an instance default of 600 seconds
+### 22. `timeout_s` is optional, with an instance default of 600 seconds
 
 *2026-11-16*
 
@@ -182,26 +193,19 @@ Each entry records what was decided, why, and what was rejected. Entries are gro
 
 ## Validation
 
-### 22. Validators run as separate processes and only accept or reject
+### 23. Validators run as separate processes and only accept or reject
 
 *2026-11-16*
 
 - **Decision:** a command's validator, the file its `validate` field names, runs as a subprocess on the laptop, as the layer's own user, with the arguments as JSON on standard input. Exit 0 accepts; anything else denies, with stderr as the reason. A validator never modifies arguments. It runs after every check that needs no pack code, such as the pack's lock entry, `disabled`, the schema and the target, so it never runs for a request that would be refused anyway.
 - **Why:** edits apply without a restart, a buggy validator cannot crash the server, and the log always shows exactly the arguments that ran. A validator, and every helper it imports, can then read every key and token and change the audit log, so the install review says that installing a pack trusts its author with the whole gate.
-- **Rejected:** importing validators into the server process; letting validators rewrite arguments; running validators as a separate low-privilege user, in the first release.
-
-### 23. No live server checks in validators, for now
-
-*2026-11-16*
-
-- **Decision:** validators decide from the arguments and local data only.
-- **Why:** it keeps validators fast and simple. The command itself reports what is missing when it runs, as `lxc` does for a missing instance.
+- **Rejected:** importing validators into the server process; letting validators rewrite arguments; running validators as a separate low-privilege user: a validator is part of its pack, and a pack is trusted as a whole or not installed at all.
 
 ### 24. One validator per command; each namespace has its own helpers
 
 *2026-11-16*
 
-- **Decision:** each command has its own validator. Reusable code lives in `_helpers/` at the root of each namespace, such as `commands/lxd/_helpers/`, as an importable package, and nowhere else. A validator's `PYTHONPATH` points at its own namespace, and no namespace may use another's helpers; a unit test enforces it. Usage lists name commands by their full dotted names, all from the helper's own namespace. The guard class comes from shell-gate-mcp itself.
+- **Decision:** each command has its own validator. Reusable code lives in `_helpers/` at the root of each namespace, such as `commands/lxd/_helpers/`, as an importable package, and nowhere else. A validator's `PYTHONPATH` points at its own namespace, and no namespace may use another's helpers, which a pack's own tests can check. Usage lists name commands by their full dotted names, all from the helper's own namespace. The guard class comes from shell-gate-mcp itself.
 - **Why:** each command's rules stay in that command's folder, while common logic is written once. A command pack must be self-contained, so that copying its folder installs it. Full names match `LAYER_COMMAND` and the audit log, so a search finds every use.
 - **Rejected:** one shared `_helpers/` for every namespace, which would make installing a pack mean merging its helpers into a shared folder where names can clash; per-namespace helpers plus a shared folder, which would break self-containment again for any pack that used it; usage lists with names relative to the namespace.
 
@@ -210,14 +214,17 @@ Each entry records what was decided, why, and what was rejected. Entries are gro
 *2026-11-16*
 
 - **Decision:** the layer sets `LAYER_COMMAND` in each validator's environment.
-- **Rejected:** working the command out from `sys.argv`, `__main__` or the call stack. These work but are indirect; the layer already knows the command and can just say so.
+- **Why:** the layer already knows which command it is validating, so it says so directly, and the helper guard needs the full name to check its usage list.
+- **Rejected:** working the command out from `sys.argv`, `__main__` or the call stack, which works but is indirect.
 
 ### 26. Every helper keeps a checked list of the commands that use it
 
 *2026-11-16*
 
-- **Decision:** each helper declares a guard instance that checks `LAYER_COMMAND` against the helper's same-named YAML list and raises if the command is missing. Unit tests check that every helper declares one and that every list is exact.
-- **Why:** when a helper is edited, the engineer must see exactly which commands the change affects. A comment would go out of date by mistake; a list the code checks cannot.
+- **Decision:** each helper declares a guard instance that checks `LAYER_COMMAND` against the helper's same-named YAML list and raises if the command is missing. Startup, `pack install` and `pack update` check that every helper file contains the line `USED_BY = UsedBy(__file__)`, by searching its text, never by loading it. Tests that every list is exact belong to each pack, at its author's choice.
+- **Why:** when a helper is edited, the engineer must see exactly which commands the change affects. A comment would go out of date by mistake; a list the code checks cannot. Searching the text catches a forgotten guard before the first call, without running pack code in the server.
+- **Trade-off accepted:** a declaration inside a comment or in code that never runs passes the search; that is the pack author's mistake.
+- **Rejected:** loading each helper to check its guard, which runs pack code in the server or needs a process of its own, and trips the guard itself, which raises when no command is running; the engine running a pack's unit tests.
 
 ### 27. The helper guard class is called `UsedBy`
 
@@ -233,6 +240,7 @@ Each entry records what was decided, why, and what was rejected. Entries are gro
 
 - **Decision:** a validator that runs longer than 5 seconds is killed and the request is denied. The engineer changes the limit for the whole instance with `defaults.validator_timeout_s`, up to 30 seconds; startup refuses a higher value.
 - **Why:** a validator decides from the arguments and local data only, so it should finish in a fraction of a second, and every `run_command` waits for it. Five seconds absorbs a slow moment; a validator that reaches it is broken. Its time counts towards `run_command`'s 30-second budget, which keeps the call clear of the MCP client's own tool-call timeout.
+- **Trade-off accepted:** a limit raised close to 30 seconds can use up `run_command`'s whole budget before the job starts. Choosing that limit is the engineer's concern, and the layer does not guard against it.
 - **Rejected:** a limit set by each pack, whose author cannot know the laptop it runs on.
 
 ## Targets
@@ -249,19 +257,47 @@ Each entry records what was decided, why, and what was rejected. Entries are gro
 
 *2026-11-16*
 
-- **Decision:** the layer uses a dedicated key for each SSH target, with no passphrase and permissions checked at startup. It runs the system's OpenSSH client with `-F none`, so no SSH configuration file applies, and sets on the command line its key, `IdentitiesOnly`, its own pinned `known_hosts` with no other source of host keys, `BatchMode`, no forwarding and no local commands. With `ssh_config_host`, the layer takes only `HostName`, `Port`, `User` and `ProxyJump` from the owner's `~/.ssh/config`, through `ssh -G`, reaches a jump host with the same key and options, and records the values with every job. The host key is confirmed once by a person and a change is refused. Every remote command runs in a process group of its own, and `cancel_job` or `timeout_s` stops it over a second connection, `TERM` then `KILL` after 10 seconds, with `kill_confirmed` in the job's state; a dropped connection leaves it running, as `lost`. On the server, a dedicated user with a locked password logs in with a key limited by `restrict,from=`.
-- **Why:** the layer must never log in with the owner's personal keys, hand the server the owner's SSH agent, or connect to a machine that took over a server's address. The owner's SSH configuration is convenient but changes for unrelated reasons, so its effect must show in the log. Closing an SSH connection without a terminal stops nothing at the other end, so a job that says it was stopped must have been stopped, or say that it may not have been, and a network blip must not kill a long command halfway. Anything else in an SSH configuration file, such as an `IdentityFile`, a `ProxyCommand` or a key in `/etc/ssh/ssh_known_hosts`, could bring back the owner's keys, run a command on the laptop or accept a host key nobody confirmed.
-- **Rejected:** killing the remote command when its connection drops, which a blip or a restart would trigger; a terminal on the connection, which `restrict` forbids; applying the owner's whole `~/.ssh/config` under the forced options, which cannot take back an added `IdentityFile`; a Python SSH library, since OpenSSH is the most widely reviewed client and scripts already rely on it; `sudo` rules and forced commands on the server, which cannot limit scripts or would mean installing code there.
+- **Decision:** the layer uses a dedicated key for each SSH target, with no passphrase and permissions checked at startup. It runs the system's OpenSSH client with `-F none`, so no SSH configuration file applies, and sets on the command line its key, `IdentitiesOnly`, its own pinned `known_hosts` with no other source of host keys, `BatchMode`, no forwarding and no local commands. The host key is confirmed once by a person and a change is refused.
+- **Why:** the layer must never log in with the owner's personal keys, hand the server the owner's SSH agent, or connect to a machine that took over a server's address. Anything else in an SSH configuration file, such as an `IdentityFile`, a `ProxyCommand` or a key in `/etc/ssh/ssh_known_hosts`, could bring back the owner's keys, run a command on the laptop or accept a host key nobody confirmed.
+- **Trade-off accepted:** the keys have no passphrase, so a copy made by a backup or a sync stays usable, as with any SSH key in `~/.ssh`. File permissions protect them on the laptop, `restrict` and `from=` limit what a copy can do on the server, and the user documentation tells the engineer to keep `keys/` out of backups and syncing and to encrypt the disk.
+- **Rejected:** a Python SSH library, since OpenSSH is the most widely reviewed client and scripts already rely on it.
 
-### 31. An SSH target's key is always `keys/<target>_ed25519`
+### 31. Jump hosts are defined in the configuration, apart from the targets
 
 *2026-11-16*
 
-- **Decision:** a target's definition has no `key` field. The layer uses `keys/<target>_ed25519` next to the configuration file in use, which `shell-gate target init` creates. An SSH target without that file stops startup, naming the command that creates it.
+- **Decision:** every host the layer reaches has its details in `config.yaml`, and no SSH configuration file is read, neither to connect nor to look anything up. A target reached through another machine names it in `jump`, one of the instance's `jump_hosts`, each with its own `host`, `port` and `user`. The layer reaches a jump host through a connection it builds itself, with the jump host's own key, its own pinned host key, `-F none` and every forced option. A jump host is never a target: it cannot be put in a group, never runs a command, and never appears in any answer to the agent. It is set up with commands of its own, `shell-gate jump init`, `jump add`, `jump test` and `jump rotate-key`. Its key is accepted with `restrict,port-forwarding,from=`, so it may forward to anything the jump host reaches, from the laptop's address only.
+- **Why:** the hosts hold their own details, so nothing depends on the owner's `~/.ssh/config`, which changes for unrelated reasons. The agent sees only the targets it may use, never how they are reached.
+- **Trade-off accepted:** a copy of a jump host's key, used from the laptop's address, could forward to anything the jump host reaches, or run commands on the jump host itself. Only a copy could, since the layer only ever opens a jump and the agent never reaches the keys, and a copied key is a risk accepted for every key, as decision 30 says.
+- **Rejected:** `ssh_config_host`, which read `HostName`, `Port`, `User` and `ProxyJump` from the owner's `~/.ssh/config` through `ssh -G`; a jump host defined as an ordinary target, which a refused call would name among the known targets; a jump host written inside each target, which repeats it for every target behind it and leaves no place for its own key and host key; a `permitopen` for each target behind the jump host, which must change on the jump host whenever a target is added or moves.
+
+### 32. A remote command runs detached, and is stopped over a second connection
+
+*2026-11-16*
+
+- **Decision:** every remote command runs detached on the target, in a process group of its own, and writes its output and finally its exit code to files in `<job_dir>/<job id>/`, readable only by the target user, where `job_dir` is `~/.shell-gate/jobs/` unless the target sets its own, an absolute path or one starting with `~/`. The wrapper and `target test` refuse a `job_dir` that is a link, belongs to another user, can be read by others or cannot be written; `target test` creates it when missing. The folder holds the job's files, which the wrapper streams to the layer over the same connection, framed apart from its own messages, and which the layer removes once it has read the job to its end, or, for a folder left behind, on its next connection to that target once no process of the job's group is left there. A dropped connection does not touch the command: the layer tries to reconnect every 30 seconds until the job's `timeout_s` passes, with the job still `running` and `wait_job` saying `reconnecting: true`, and carries on following it once it can, from the byte offset it keeps on the laptop, through the wrapper run in a mode that streams from that offset. Each new reader stops the previous one, named in `reader.pid`, so a job never has more than one. A restarted server follows a running job on in the same way, as decision 57 says. The wrapper on the target keeps `timeout_s` too, stopping the command itself when the time passes, so a job whose target can't be reached at that point ends as `timed_out` with `kill_confirmed: false`. The exit code is read from its file, never from `ssh`'s own; the wrapper writes it when the command exits by itself, and a command stopped by the layer or the timer gets its final state from whoever stopped it, each of which records that it is stopping the job before it sends the first signal. A job with no `exit` file and no process left, ended by something else, ends as `lost`, saying how it ended is unknown. The wrapper is fixed code that ships with the engine and travels in the command line, `<bash 5> -c '<wrapper>'`, so nothing is installed on the target. A script arrives on standard input in the same connection, and the wrapper saves it in the job's folder and runs it only once all of it has arrived. stdout and stderr go into one file, each line marked with its stream. `bash` alone detaches the command, with job control and `disown`, the same on Linux and macOS. `cancel_job` or `timeout_s` stops the command over a second connection, `TERM` then `KILL` after 10 seconds, with `kill_confirmed` in the job's state.
+- **Why:** without a terminal, a command whose connection drops usually dies at its next write, and a laptop drops connections whenever it sleeps or changes network, so a long command that prints, such as an upgrade, would be cut halfway. A job that says it was stopped must have been stopped, or say that it may not have been. `ssh` exits with 255 both when the connection fails and when the command does, so only the command's own record of its exit code can tell them apart.
+- **Trade-off accepted:** changing a target's `job_dir` while its jobs run loses those jobs, which the layer looks for in the current `job_dir`; the docs warn the engineer.
+- **Trade-off accepted:** a stopped command's own exit code is not recorded, and a command ended by something else, such as the out-of-memory killer or a reboot, ends as `lost` with its outcome unknown. These cases are rare, and covering them would need another controlling process beside the wrapper.
+- **Rejected:** polling the output file over a new connection every few seconds, which costs a full SSH login and a line in the server's log each time and delays the first lines that a quick job prints; leaving an old reader to end at its next write, which can keep idle readers waiting for hours during a quiet job; a recorder outside the command's process group that always writes the exit code, which adds a controlling process for rare cases and can itself be killed the same way; the wrapper installed on each target, which then needs a version check before every job; a short starter in the command line that reads the wrapper from stdin before the script, which must split one stream exactly in two; a setting that lets a target run commands without the wrapper, which would need a second way to run, follow and stop every command, and give the same job states different meanings on different targets; keeping `timeout_s` on the laptop only, which leaves a command running on a target the laptop can't reach; a fixed reconnect window, the same for every job, which ends a long job as `lost` after a short sleep; reconnecting with no end, which keeps a job on a target gone for good `running` forever; `setsid`, which macOS lacks, whether required or used only where it exists; stdout and stderr in two files, which loses where the stderr lines appeared; stderr joined to stdout, which loses which lines came from stderr; copying the script with `scp` first, which needs a second connection and a tool the target may turn off; the script encoded on the command line, which length limits cut and `ps` shows to other users; a default `job_dir` in `/tmp`, which many systems empty at a reboot, taking a job's output and exit code with it, and which every user shares; `~/.local/state/` as the default, which behaves the same as the home folder; a fixed folder with no `job_dir`, which leaves a user without a writable home unable to run any job; a command tied to its connection, which a sleep or a change of network ends halfway; ignoring `SIGPIPE`, after which most programs that fail to write stop anyway; detaching without following the job again, which leaves the agent with `lost` while the command runs on; killing the remote command when its connection drops; a terminal on the connection, which `restrict` forbids.
+
+### 33. A dedicated, restricted user on each server
+
+*2026-11-16*
+
+- **Decision:** on each server, a dedicated user with a locked password logs in with a key limited by `restrict,from=`. Its login shell is POSIX-compatible, such as `sh`, `dash`, `bash` or `zsh`, which `target test` checks with a quoted test string.
+- **Why:** SSH hands the command string to the login shell, and `shlex.quote` is right for POSIX-compatible shells only. With its password locked, the layer's key is its only way in, and `from=` accepts the key only from the laptop's address, so a stolen key is useless anywhere else.
+- **Rejected:** a login shell left to the setup steps alone, which nothing checks; keeping every value out of the command line so the login shell never parses it, which would reopen how the wrapper receives its arguments; `sudo` rules and forced commands on the server, which cannot limit scripts or would mean installing code there.
+
+### 34. An SSH target's key is always `keys/target-<target>_ed25519`, and a jump host's `keys/jump-<jump host>_ed25519`
+
+*2026-11-16*
+
+- **Decision:** a target's definition has no `key` field. The layer uses `keys/target-<target>_ed25519` next to the configuration file in use, which `shell-gate target init` creates. An SSH target without that file stops startup, naming the command that creates it. A jump host's key is `keys/jump-<jump host>_ed25519` in the same way, created by `shell-gate jump init`. Every key name starts with `target-` or `jump-`, so a target and a jump host may share a name without their keys colliding.
 - **Why:** the command that creates the key already decides where it lives, so a path typed into `config.yaml` would be a second copy of that fact, and a typo in it could pick the wrong key. Without the field, a target can never be pointed at the owner's personal key.
 - **Rejected:** a `key` field, with or without a default.
 
-### 32. The laptop can be a target, with a required `run_as`
+### 35. The laptop can be a target, with a required `run_as`
 
 *2026-11-16*
 
@@ -269,31 +305,31 @@ Each entry records what was decided, why, and what was rejected. Entries are gro
 - **Why:** some work, such as `git` in repositories on the laptop, cannot happen in the agent's VM. The laptop also holds the layer's keys, log and tokens, so the engineer must choose knowingly whether laptop commands can reach them. A real user name says exactly what will happen. Running as the layer's own user is the quickest setup, so it stays possible, but never without saying what it gives away.
 - **Rejected:** refusing the layer's own user as `run_as`; the laptop as the default target; a default for `run_as`; a placeholder such as `owner`, which reads differently on every laptop.
 
-### 33. On macOS the `run_as` user is a hidden account made with `dscl`
+### 36. On macOS the `run_as` user is a hidden account made with `dscl`
 
 *2026-11-16*
 
-- **Decision:** the macOS setup script for a `self` target's `run_as` user creates a hidden account with `dscl`, with no password and a home folder, adds the shared group with `dseditgroup`, and writes the `sudo` rule to `/etc/sudoers.d`, as on Linux. The startup checks are the same on both systems.
-- **Why:** a hidden account with no password exists only for the layer's commands: it cannot be used to log in and does not clutter the login screen.
+- **Decision:** the macOS setup script for a `self` target's `run_as` user creates a hidden account with `dscl`, with a disabled password, `Password '*'`, which no typed password can match, never an empty one, and a home folder, adds the shared group with `dseditgroup`, and writes the `sudo` rule to `/etc/sudoers.d`, as on Linux. The startup checks are the same on both systems.
+- **Why:** a hidden account with a disabled password exists only for the layer's commands, and an empty password, which some login paths accept, would let anyone become it: it cannot be used to log in and does not clutter the login screen.
 - **Rejected:** `sysadminctl -addUser`, which makes a normal login user.
 
-### 34. A `self` target needs `bash` 5 or newer, on Linux and macOS
+### 37. Every target needs `bash` 5 or newer, on Linux and macOS
 
 *2026-11-16*
 
-- **Decision:** scripts on a `self` target run with `bash` 5 or newer, called by its full path. On macOS that is Homebrew's `bash`, at `/opt/homebrew/bin/bash` or `/usr/local/bin/bash`, never the system's `/bin/bash`. Startup refuses a `self` target with an older `bash`, naming what it found and how to install a newer one.
-- **Why:** Ubuntu and other distributions ship `bash` 5, while macOS ships 3.2, which lacks features such as associative arrays and stops a `set -u` script on an empty array. A pack tested on one laptop must behave the same on another, so the Mac is made to match Linux, at the cost of one checked install step. Homebrew's `bash` lives beside the system's, which macOS protects, so nothing else on the Mac changes.
-- **Rejected:** the system's `bash` 3.2 on macOS, with notes for pack authors; a setting pointing at any `bash`, which would make a pack behave differently on each laptop.
+- **Decision:** scripts run with `bash` 5 or newer, called by its full path, on a `self` target and on every SSH target alike. On macOS that is Homebrew's `bash`, at `/opt/homebrew/bin/bash` or `/usr/local/bin/bash`, never the system's `/bin/bash`. Startup refuses a `self` target with an older `bash`, naming what it found and how to install a newer one. `shell-gate target test` and the startup check of every SSH target report an SSH target with an older `bash` in the same words, and a job for it fails before anything runs.
+- **Why:** Ubuntu and other distributions ship `bash` 5, while macOS ships 3.2, which lacks features such as associative arrays and stops a `set -u` script on an empty array. A pack tested on one machine must behave the same on another, laptop or server, so a Mac is made to match Linux, at the cost of one checked install step. The engine's own wrapper would run on 3.2; the minimum is for the packs' scripts. Homebrew's `bash` lives beside the system's, which macOS protects, so nothing else on the Mac changes.
+- **Rejected:** the system's `bash` 3.2 on macOS, with notes for pack authors; a setting pointing at any `bash`, which would make a pack behave differently on each laptop; leaving the `bash` of an SSH target to the packs, which lets a pack tested on Linux fail on a Mac.
 
-### 35. `shell-gate target test` checks a target the way a job uses it
+### 38. `shell-gate target test` checks a target the way a job uses it
 
 *2026-11-16*
 
-- **Decision:** the test connects with exactly the options a job uses and runs `true`, a one-line script through `bash -s`, and a `sleep` it then stops over a second connection, as the `run_as` user on a `self` target. Each failure is named in plain words. It checks nothing from a pack, makes no job, and is written to the audit log.
-- **Why:** a target that fails only on the first real job leaves the agent with a confusing error and the person with a debugging session. Testing both ways the layer runs commands, and the way it stops them, catches a missing `bash` or a broken kill as well as a refused key.
+- **Decision:** the test connects with exactly the options a job uses and runs `true`, a one-line script the way a script runs, and a `sleep` it then stops over a second connection, after checking the target's `job_dir` and creating it if missing, and that the login shell reads a quoted test string exactly, as the `run_as` user on a `self` target. Each failure is named in plain words. It checks nothing from a pack, makes no job, and is written to the audit log.
+- **Why:** a target that fails only on the first real job leaves the agent with a confusing error and the person with a debugging session. Testing both ways the layer runs commands, and the way it stops them, catches a missing or older `bash` or a broken kill as well as a refused key.
 - **Rejected:** a bare connection test, which would pass while scripts still fail; checking a pack's tools, which the engine knows nothing about.
 
-### 36. Startup checks every SSH target, reports the result, and starts anyway
+### 39. Startup checks every SSH target, reports the result, and starts anyway
 
 *2026-11-16*
 
@@ -303,23 +339,25 @@ Each entry records what was decided, why, and what was rejected. Entries are gro
 
 ## Configuration and storage
 
-### 37. An instance's configuration is one YAML file at `~/.config/shell-gate/config.yaml`
+### 40. An instance's configuration is one YAML file at `~/.config/shell-gate/config.yaml`
 
 *2026-11-16*
 
-- **Decision:** each instance has one YAML configuration file, at `~/.config/shell-gate/config.yaml` by default (following `XDG_CONFIG_HOME`), or another path given with `shell-gate serve --config`. Startup refuses the file if anyone but its owner can read it. It lives outside `commands/`. The server reads it once, at startup. `shell-gate reload` runs every startup check on the current file and, only when all pass, has the running server apply it; otherwise it lists every problem and changes nothing. A change to `listen` or `storage` takes a restart. `tokens.yaml` and `known_hosts` are read on every use.
+- **Decision:** each instance has one YAML configuration file, at `~/.config/shell-gate/config.yaml` by default (following `XDG_CONFIG_HOME`), or another path given with `shell-gate serve --config`. Startup refuses the file if anyone but its owner can read it. It lives outside `commands/`. The server reads it once, at startup. `shell-gate reload` runs the startup checks on the current file, including that every override names something that exists, and, only when all pass, has the running server apply it; it does not check packs; otherwise it lists every problem and changes nothing. A start or a reload that passes copies the file it applies to `config.yaml.<YYYYMMDD-HHMMSS>.bak` next to it, readable only by its owner, unless it is identical to the latest copy; the layer never removes those copies. A change to `listen` or `storage` takes a restart. `tokens.yaml` and `known_hosts` are read on every use.
 - **Why:** everything the engineer writes by hand is already YAML, so a second format would mean a second set of rules. `~/.config/` is where a user's settings belong on Linux and where the SSH keys already live. The file holds channel tokens, so it is protected like a key. A hand edit is where mistakes happen, so a running server keeps a working configuration until a reload has checked the new one in full, and a revoked token must stop working at once.
-- **Rejected:** TOML or JSON beside YAML; settings spread over several files; a file inside `commands/`; re-reading the file on every call, which applies a broken edit the moment it is saved.
+- **Trade-off accepted:** a target's definition changed by a reload while a job waits for approval applies to that job; a reload is the engineer's own act, and its copy records what was applied.
+- **Trade-off accepted:** other local users are trusted. The layer checks that files holding secrets can be read only by their owner, but not who can write to its files, so another local user, or a service running as one, could change `config.yaml` or a pack.
+- **Rejected:** checking a waiting job's target definition again after approval; a copy of the configuration being replaced, which the server holds only as it parsed it, without the engineer's comments; removing old copies automatically; a command that restores the latest copy into `config.yaml`, which would be the one command writing that file; TOML or JSON beside YAML; settings spread over several files; a file inside `commands/`; re-reading the file on every call, which applies a broken edit the moment it is saved.
 
-### 38. `config.yaml` is written by hand only; commands write their own files
+### 41. `config.yaml` is written by hand only; commands write their own files
 
 *2026-11-16*
 
-- **Decision:** no `shell-gate` command writes to `config.yaml`. `target add` saves host keys in the instance's own `known_hosts`, `token create` and `token revoke` keep names and hashes in `tokens.yaml`, and `target init` and `rotate-key` write the SSH keys in `keys/`, all next to the configuration file in use and each readable only by its owner. A target's definition has no `host_key` field.
+- **Decision:** no `shell-gate` command writes to `config.yaml`. `target add` and `jump add` save host keys in the instance's own `known_hosts`, `token create` and `token revoke` keep names and hashes in `tokens.yaml`, and `target init`, `target rotate-key`, `jump init` and `jump rotate-key` write the SSH keys in `keys/`, all next to the configuration file in use and each readable only by its owner. A target's definition has no `host_key` field.
 - **Why:** a command that rewrites YAML loses the engineer's comments and layout, and can clash with an edit open in an editor. The SSH options already use the instance's own `known_hosts`, so a host key in the target's definition would be a second copy of the same fact.
 - **Rejected:** commands that edit `config.yaml`; a `host_key` field beside `known_hosts`.
 
-### 39. Every YAML file is read as YAML 1.2, and settings take words, not on and off
+### 42. Every YAML file is read as YAML 1.2, and settings take words, not on and off
 
 *2026-11-16*
 
@@ -327,35 +365,54 @@ Each entry records what was decided, why, and what was rejected. Entries are gro
 - **Why:** under YAML 1.1, which PyYAML and the libyaml-based loaders follow, `off`, `on`, `yes` and `no` become booleans, so a value written as a word could arrive as `false`. YAML 1.2 keeps words as words, and `disabled` reads the same to a person and to the loader whichever rules apply.
 - **Rejected:** PyYAML, which supports only YAML 1.1; PyYAML with its boolean rule patched out, which is easy to get subtly wrong; StrictYAML, which refuses normal YAML such as the flow lists these docs use; `off` as a value.
 
-### 40. Configuration and storage use the same paths on Linux and macOS; storage lives apart
+### 43. Configuration and storage use the same paths on Linux and macOS; storage lives apart
 
 *2026-11-16*
 
-- **Decision:** on both systems the configuration lives in `~/.config/shell-gate/` and the job folders and audit log in `~/.local/state/shell-gate/`, following `XDG_CONFIG_HOME` and `XDG_STATE_HOME`. The layer works the paths out itself. A configuration file other than the default must set `storage.dir`. A running server locks its storage folder, and the folder can be read only by its owner.
+- **Decision:** on both systems the configuration, with `commands/` next to it, lives in `~/.config/shell-gate/` and the job folders and audit log in `~/.local/state/shell-gate/`, following `XDG_CONFIG_HOME` and `XDG_STATE_HOME`. The layer works the paths out itself. A configuration file other than the default must set `storage.dir`. A running server locks its storage folder, and the folder can be read only by its owner.
 - **Why:** one set of paths keeps every doc, setup step and message the same on both systems, as many command-line tools on macOS already do, and avoids the space in `Application Support`. Job output grows without limit, so it stays apart from the small, hand-kept configuration. The required `storage.dir` and the lock keep two instances from sharing an audit log.
-- **Rejected:** macOS's `~/Library/Application Support/`; a library choosing each system's places, such as `platformdirs`; storage next to `config.yaml`; a default storage folder for any configuration file.
+- **Rejected:** `commands/` in the storage folder, which holds data that grows and that a person rarely backs up like settings; a setting naming its folder; macOS's `~/Library/Application Support/`; a library choosing each system's places, such as `platformdirs`; storage next to `config.yaml`; a default storage folder for any configuration file.
 
-### 41. Finished job folders are kept for 30 days, and the server cleans up by itself
+### 44. Finished job folders are kept for 30 days, and the server cleans up by itself
 
 *2026-11-16*
 
 - **Decision:** the server removes finished job folders older than 30 days, or `storage.keep_jobs_days`, at startup and once a day. A running or waiting job is never removed. Each clean-up is written to the audit log, which keeps every job's record after its folder is gone.
 - **Why:** job output grows without limit, and a clean-up nobody has to schedule is one nobody forgets. The audit log already holds what happened, so removing a folder loses only the full output.
-- **Rejected:** keeping job folders forever; leaving clean-up to a scheduled task the engineer sets up.
+- **Trade-off accepted:** a job's output has no size limit and is bounded only by `timeout_s`. A runaway command can fill a disk, on the laptop or in a target's `job_dir`; keeping disks from filling is the engineer's concern in the first release.
+- **Rejected:** a size limit per job, whether it stops the command or drops its later lines; a floor on free disk space;  keeping job folders forever; leaving clean-up to a scheduled task the engineer sets up.
+- **Roadmap:** rotating or capping job output, and notifying a person as it grows, in [job-output-growth.md](../roadmap/job-output-growth.md).
 
 ## Approvals
 
-### 42. Approvals come from laptop commands and built-in channels: Telegram and Slack first
+### 45. Approvals come from laptop commands and built-in channels: Telegram and Slack first
 
 *2026-11-16*
 
-- **Decision:** a `manual` job is approved or rejected through `shell-gate approve` and `shell-gate reject` on the laptop, which always exist, or through a channel that brings the request to the person and their answer back. Channels are built into shell-gate-mcp as optional extras, turned on in the instance configuration, connect out from the laptop only, and sit behind one interface. The layer, not the channel, checks every answer. The laptop commands reach the running server through `control.sock`, a local socket in the owner-only storage folder, and the server accepts only processes of its own user, as the operating system reports them. Every request shows the command, arguments and target as plain text the app never reads as formatting, with invisible characters shown as escapes and each value cut at 300 characters; a request with a cut value can be approved only on the laptop. Telegram and Slack ship in the first release.
-- **Why:** an engineer must be able to rely on the tool without watching for approvals, so requests must reach them wherever they are. A channel holds a token and sits on the approval path, so it is reviewed with the engine rather than installed from anywhere like a pack. An approval must never pass through anything an agent controls. The arguments are the agent's own words, so nothing in them may disguise what a person approves, and a value too long to show in full is approved where it can be read whole.
-- **Accepted:** whoever controls an allowed account can approve, and every request passes through the app's servers, which can read it; an engineer who will not accept that lists no channel.
-- **Rejected:** a PIN for every laptop approval, or refusing one without an interactive terminal, which add a step for the person while a process of the same user is already trusted with the layer's keys; showing the arguments with the app's own formatting; laptop commands alone, which let a request wait unnoticed; approving through the MCP client, which runs in the agent's VM; approving through another AI agent, such as OpenClaw; channels installed like packs; apps that need a public address connecting in to the laptop, such as WhatsApp and Microsoft Teams.
-- **Later:** more channels, and channels written by others, are on the [roadmap](../roadmap/more-approval-channels.md).
+- **Decision:** a `manual` job is approved or rejected through `shell-gate approve` and `shell-gate reject` on the laptop, which always exist, or through a channel that brings the request to the person and their answer back. Channels are built into shell-gate-mcp as optional extras, turned on in the instance configuration, connect out from the laptop only, and sit behind one interface. The layer, not the channel, checks every answer. Telegram and Slack ship in the first release.
+- **Why:** an engineer must be able to rely on the tool without watching for approvals, so requests must reach them wherever they are. A channel holds a token and sits on the approval path, so it is reviewed with the engine rather than installed from anywhere like a pack. An approval must never pass through anything an agent controls.
+- **Trade-off accepted:** whoever controls an allowed account can approve, and every request passes through the app's servers, which can read it; an engineer who will not accept that lists no channel.
+- **Rejected:** laptop commands alone, which let a request wait unnoticed; approving through the MCP client, which runs in the agent's VM; approving through another AI agent, such as OpenClaw; channels installed like packs; apps that need a public address connecting in to the laptop, such as WhatsApp and Microsoft Teams; Signal, which has no bot interface; email, whose sender can be forged.
+- **Roadmap:** more channels, and channels written by others, in [more-approval-channels.md](../roadmap/more-approval-channels.md).
 
-### 43. While a job waits for approval, the agent can keep working and can withdraw it
+### 46. The laptop commands reach the server through a socket that only its own user may use
+
+*2026-11-16*
+
+- **Decision:** the laptop commands reach the running server through `control.sock`, a local socket in the owner-only storage folder, and the server accepts only processes of its own user, as the operating system reports them.
+- **Why:** the running server holds the waiting jobs and their channel messages, so a laptop command sends it the decision rather than changing a file, and a process of the server's own user is already trusted with the layer's keys.
+- **Rejected:** a PIN for every laptop approval, or refusing one without an interactive terminal, which add a step for the person while a process of the same user is already trusted with the layer's keys.
+
+### 47. Text the layer did not write is shown escaped, and a channel request is cut at 300 characters
+
+*2026-11-16*
+
+- **Decision:** every request names the token that asked, by the name the engineer gave it, and shows the command, arguments and target as plain text the app never reads as formatting, with invisible characters shown as escapes and each value cut at 300 characters; a request with a cut value can be approved only on the laptop. Every `shell-gate` command that prints text it did not write itself, such as `shell-gate pending` and `shell-gate log` with the agent's arguments, and `pack install` and `pack update` with a pack's summary and diff, shows control characters, escape sequences and invisible or direction-changing characters as escapes such as `\x1b` and `\u202e`. Ordinary text, letters that are not ASCII included, is shown as it is.
+- **Why:** with several clients, the person must know which one asks, and only the token's name is tied to a secret that client holds. The arguments are the agent's own words, so nothing in them may disguise what a person approves, and a value too long to show in full is approved where it can be read whole. A terminal acts on escape sequences and direction marks, so raw text could also make a request look like another one, or hide a line of code in the very review where a pack's author is trusted.
+- **Rejected:** showing the `clientInfo` a client reports about itself, which anything holding the token could set; showing the arguments with the app's own formatting; escaping only what the agent wrote, which leaves a pack's review diff able to hide its own code.
+- **Roadmap:** a friendlier display of escaped text, in [friendlier-escaped-output.md](../roadmap/friendlier-escaped-output.md).
+
+### 48. While a job waits for approval, the agent can keep working and can withdraw it
 
 *2026-11-16*
 
@@ -363,7 +420,7 @@ Each entry records what was decided, why, and what was rejected. Entries are gro
 - **Why:** jobs are independent, so one waiting request must not block the rest, and an agent whose plan changed must be able to take a request back before a person approves something no longer wanted. A person approves what the request showed, so a pack update or an edited override in between must never make the approval cover something else.
 - **Rejected:** blocking the agent's other commands while a request waits; counting the wait towards `timeout_s`, which would let a slow approval kill a command before it starts.
 
-### 44. Unapproved requests end as `rejected` or `expired`
+### 49. Unapproved requests end as `rejected` or `expired`
 
 *2026-11-16*
 
@@ -371,7 +428,7 @@ Each entry records what was decided, why, and what was rejected. Entries are gro
 - **Why:** the agent must know whether a person said no or simply was not there, and why, so it does not retry blindly. An approval given long after the request would approve something made when the target server was in a different state.
 - **Rejected:** requests that never expire; reporting a rejection or an expiry as a plain `failed` or `cancelled`; reopening an old request instead of making a new job.
 
-### 45. Approval channels are configured under `approvals`, with people listed by numeric ID
+### 50. Approval channels are configured under `approvals`, with people listed by numeric ID
 
 *2026-11-16*
 
@@ -381,7 +438,7 @@ Each entry records what was decided, why, and what was rejected. Entries are gro
 
 ## Audit log
 
-### 46. The audit log has one line per event, approval steps included
+### 51. The audit log has one line per event, approval steps included
 
 *2026-11-16*
 
@@ -389,15 +446,16 @@ Each entry records what was decided, why, and what was rejected. Entries are gro
 - **Why:** the log is append-only, and an approval happens after the request, so a request's story is a series of events. Ignored answers and failed deliveries are exactly what a person reviewing the log needs to see.
 - **Rejected:** one line per request, which an append-only log cannot fill in after the fact; leaving ignored answers out of the log.
 
-### 47. The layer only ever appends to the audit log; rotation is the system's job
+### 52. The layer only ever appends to the audit log; rotation is the system's job
 
 *2026-11-16*
 
 - **Decision:** the layer never touches the audit log except to add a new entry: it never deletes, shortens, rewrites or rotates it. It opens `audit.log`, appends and closes it for every event, so any rotation tool that renames the file, such as `logrotate` or `newsyslog`, works with no setup. The docs warn against rotation that copies and then empties the file, and do not cover setting a tool up.
 - **Why:** the audit log is the record of everything the agent did, and a layer that could trim it could be made to forget. Rotation is operations work that system tools already do well. Reopening the file for every entry means a renamed file never receives an entry after it is moved.
-- **Rejected:** the layer deleting old entries; the layer rotating the log itself, such as one file per month; keeping the file open between entries, which would need a signal after every rotation.
+- **Trade-off accepted:** entries reach the disk when the system writes them, usually within seconds, with no `fsync`. Only an unclean crash of the whole laptop, such as a kernel crash or a sudden power loss, in those seconds could lose the record of a request whose job had started, which is rare enough not to slow every job for.
+- **Rejected:** an `fsync` before each job starts, or after every entry; the layer deleting old entries; the layer rotating the log itself, such as one file per month; keeping the file open between entries, which would need a signal after every rotation.
 
-### 48. The audit log is JSON Lines, and `shell-gate log` shows it to a person
+### 53. The audit log is JSON Lines, and `shell-gate log` shows it to a person
 
 *2026-11-16*
 
@@ -405,41 +463,42 @@ Each entry records what was decided, why, and what was rejected. Entries are gro
 - **Why:** named fields make the file reliable to search with `grep` and `jq`, where an argument containing a space or a quote would shift a column. A person still gets a readable view, without the file having to be written for reading.
 - **Rejected:** readable columns as the file's own format; a separate viewer or report.
 
-### 49. `shell-gate log --summary` counts the events worth a look
+### 54. `shell-gate log --summary` counts the events worth a look
 
 *2026-11-16*
 
 - **Decision:** `shell-gate log --summary` counts, over a period, denied requests by command and reason, refused calls by tool and error, rejections, expiries, ignored approval answers, refused connections by address, and timed-out or lost jobs. It only reads, and sends no alerts.
 - **Why:** these are the signs of an agent pushing against the whitelist, of someone else trying the gate, or of a target in trouble, and a count with its reasons shows them without reading the whole log.
-- **Rejected:** alerts in the first release.
+- **Roadmap:** alerts, in [alerts.md](../roadmap/alerts.md).
 
 ## Failure handling
 
-### 50. Fail hard, nothing silent
+### 55. Fail hard, nothing silent
 
 *2026-11-16*
 
-- **Decision:** every failure is loud and explicit. A bookkeeping mistake that denies a command in real use is accepted as the price of never passing anything quietly.
-- **Details:** [failure-handling.md](failure-handling.md).
+- **Decision:** every failure is loud and explicit, as [failure-handling.md](failure-handling.md) sets out. A bookkeeping mistake that denies a command in real use is accepted as the price of never passing anything quietly.
+- **Why:** the layer is a gate. A mistake that lets something through quietly is the one it cannot afford, while a loud one only costs a fix.
 
-### 51. Refuse to start if any definition is invalid
+### 56. Refuse to start if any definition is invalid
 
 *2026-11-16*
 
 - **Decision:** at startup the server checks every command, validator and helper list, and refuses to start if any is invalid, reporting every problem at once.
+- **Why:** a broken definition found at startup is fixed before any request depends on it, and every problem reported in one pass is fixed in one pass.
 - **Rejected:** starting anyway and reporting broken commands, which would let one problem go unnoticed while everything else worked.
 
-### 52. A job ends when the server stops, and a restart never keeps an approval
+### 57. A restart follows SSH jobs on, and never keeps an approval
 
 *2026-11-16*
 
-- **Decision:** a job stops only when it ends, when `cancel_job` stops it, or when it reaches its `timeout_s`, and it keeps running when the agent's connection drops. Jobs do not outlive the server: at the next start, before accepting a request, every job still running ends as `lost`, saying the server stopped while it ran and the command may still be running on the target, and every job still waiting for approval ends as `cancelled` with the reason `the server restarted`, with its channel messages edited and its buttons stopped. Each is written to the audit log.
-- **Why:** the server's SSH connections and local processes go with it, so a job it can no longer follow must never look as if it were still running. A request approved after a restart would be approved under a configuration or packs that may have changed since it was made, so the agent asks again, which makes a new job with a new review.
-- **Rejected:** a clean stop waiting for running jobs to end, which a crash cannot do and a service manager may cut short; waiting jobs that survive a restart, with their buttons still working.
+- **Decision:** a job stops only when it ends, when `cancel_job` stops it, or when it reaches its `timeout_s`, and it keeps running when the agent's connection drops. At the next start, before accepting a request, the server follows every job still running on an SSH target on from where it stopped, reconnecting to its target under the same rules as after a dropped connection. Every job still running on a `self` target ends as `lost`, saying the server stopped while it ran and the command may still be running on the laptop. Every job still waiting for approval ends as `cancelled` with the reason `the server restarted`, with its channel messages edited and its buttons stopped. Each is written to the audit log.
+- **Why:** a command on an SSH target runs detached and keeps its output and exit code in its folder there, so a restart loses nothing the layer can't read again, and the agent carries on with the same job. A command on the laptop is not detached and stops with the server, so a job the server can no longer follow must never look as if it were still running. A request approved after a restart would be approved under a configuration or packs that may have changed since it was made, so the agent asks again, which makes a new job with a new review.
+- **Rejected:** ending every running job as `lost` at a restart, which leaves the agent to check a target whose command is still running; a clean stop waiting for running jobs to end, which a crash cannot do and a service manager may cut short; waiting jobs that survive a restart, with their buttons still working.
 
 ## MCP interface
 
-### 53. `list_packs` comes first, and `list_commands` lists one pack's commands, one line each
+### 58. `list_packs` comes first, and `list_commands` lists one pack's commands, one line each
 
 *2026-11-16*
 
@@ -447,7 +506,7 @@ Each entry records what was decided, why, and what was rejected. Entries are gro
 - **Why:** an instance may have nine packs while the agent needs one, and every listed command stays in its context for the rest of the session. A tool of its own is plain to the agent and always shows what is installed now, while a list of packs inside `list_commands`'s definition is easy to miss, goes stale in a client that does not refresh its tools, and grows with every pack on every turn. One line per entry costs about 18 tokens a command, against about 33 as a JSON object.
 - **Rejected:** listing the packs as an `enum` in `list_commands`'s `pack` argument, which saves one call a session; one JSON object per pack and per command; descriptions of any length.
 
-### 54. `describe_command` describes up to 10 commands in one call, with their exact schemas
+### 59. `describe_command` describes up to 10 commands in one call, with their exact schemas
 
 *2026-11-16*
 
@@ -455,15 +514,15 @@ Each entry records what was decided, why, and what was rejected. Entries are gro
 - **Why:** a task usually needs two or three commands, and each call is a full turn that sends the agent's whole context again, so describing them together saves a turn for each extra command, far more than the answers cost. The schema stays exact because a call refused for a wrong argument also costs a turn, and a shorter rewrite could drift from what the layer checks. `timeout_s` tells the agent how long to expect a job to take.
 - **Rejected:** one command per call; a `cmd` that takes either a name or a list, which needs a union in the input schema; a shorter rewrite of the schema; describing the known names and skipping an unknown one.
 
-### 55. `run_command` waits up to `wait_s`, and every command answers the same way
+### 60. `run_command` waits up to `wait_s`, and every command answers the same way
 
 *2026-11-16*
 
-- **Decision:** `run_command` takes an optional `wait_s`, from 0 to 30 and 5 when left out, and an optional `tail`, as on `wait_job`. After starting the job, it waits up to that long and answers with the job id, the decision and `wait_job`'s answer: the final state and the last lines, 20 unless `tail` says otherwise, when the job ended in time, or the short running status when it did not. A manual command answers `pending` at once, whatever `wait_s` says. The whole call has one budget of 30 seconds, counted from the moment it arrives: the checks, the validator, the SSH connection and the wait all count, and when it runs out, `run_command` answers with where the job stands, and the job carries on. Nothing in `command.yaml` changes how `run_command` answers. After a timeout or a dropped connection, the tool description tells the agent to call `list_jobs(status="active")` before retrying, and to follow the job it finds.
+- **Decision:** `run_command` takes an optional `wait_s`, from 0 to 30 and 5 when left out, and an optional `tail`, as on `wait_job`. After starting the job, it waits up to that long and answers with the job id, the decision and `wait_job`'s answer: the final state and the last lines, 20 unless `tail` says otherwise, when the job ended in time, or the short running status when it did not. A manual command answers `pending` at once, whatever `wait_s` says. The whole call has one budget of 30 seconds, counted from the moment it arrives: the checks, the validator, the SSH connection and the wait all count, and when it runs out, `run_command` answers with where the job stands, and the job carries on. Nothing in `command.yaml` changes how `run_command` answers. After a timeout or a dropped connection, the tool description tells the agent to call `list_jobs(statuses=["succeeded", "running", "pending_approval"])` before retrying, and to follow the job it finds.
 - **Why:** the call that follows `run_command` for a job that has not ended is `wait_job`, a full turn that sends the agent's whole context again, and many jobs end within seconds while their author cannot promise it. Waiting by default catches those without the agent having to ask, and a job that did not end in time answers in `wait_job`'s shape, which the agent already handles. With one shape for every command, the agent learns one answer and a pack has one field fewer to get wrong. A command run to see its output, such as a listing, is covered by a larger `tail`, since an output shorter than the tail comes back whole. One budget for the whole call keeps it clear of the MCP client's own tool-call timeout, where separate caps for the validator, the connection and the wait could add up past 60 seconds. A client may still give up, or a connection drop, after the job started, and a plain retry would then run a restart or an upgrade twice. The layer cannot tell a retry from a deliberate repeat, and asking the agent to make up and track ids for every call is more than it reliably does, so the agent checks its jobs before retrying; a duplicated manual command still shows as a second approval request.
 - **Rejected:** no wait by default, which leaves the saving to agents that remember to ask; a default near 30 seconds, which would make every slow job's first answer arrive late for nothing; a `response: immediate` setting in `command.yaml` that waits until the command ends and answers with its output from the first line, which gives `run_command` two shapes; a cap for each part of the call with no budget for the whole; a `request_id` the agent makes up, optional or required, which it can get wrong, such as by reusing one by mistake; matching identical calls within a time window, which cannot tell a retry from a deliberate repeat.
 
-### 56. `wait_job` returns a short status while the job runs, and the last lines once it ends
+### 61. `wait_job` returns a short status while the job runs, and the last lines once it ends
 
 *2026-11-16*
 
@@ -471,7 +530,7 @@ Each entry records what was decided, why, and what was rejected. Entries are gro
 - **Why:** following a job is the call an agent makes most, and every line it returns stays in the agent's context and is paid for on every later turn. Returning on new output would make a chatty job cost both many calls and every one of its lines: a 20,000-line upgrade would put all of it into the context. While a job runs, the agent needs to know only that it is alive and still printing; when it ends, how it ended and the last lines, where a failure usually explains itself. Followed this way, the same upgrade costs under 2,000 tokens. A separate status tool would answer the same question in a second shape, and every tool's definition costs context in every session.
 - **Rejected:** returning every new line, as `read_output` does; returning on new output with only a count of the new lines, which still costs a call for every burst of output; keeping an optional `cursor` on `wait_job`, which would make one tool do `read_output`'s job; a separate `job_status` tool beside `wait_job`.
 
-### 57. `wait_job` blocks for 30 seconds by default, and never longer
+### 62. `wait_job` blocks for 30 seconds by default, and never longer
 
 *2026-11-16*
 
@@ -479,15 +538,16 @@ Each entry records what was decided, why, and what was rejected. Entries are gro
 - **Why:** many MCP clients give up on a tool call after 60 seconds, the TypeScript MCP SDK's default, and a client that gives up first leaves the agent with a timeout error instead of an answer. Thirty seconds leaves a margin, and matches `run_command`'s budget for the whole call. A long, quiet job then costs one short call every 30 seconds.
 - **Rejected:** a longer or unlimited wait; the cap as an instance setting, which would break with some clients and not others.
 
-### 58. The first release follows a job with `wait_job` alone; the waiter goes on the roadmap
+### 63. The first release follows a job with `wait_job` alone; the waiter goes on the roadmap
 
 *2026-11-16*
 
-- **Decision:** the first release has no program that follows a job outside the model. The agent follows a job with `wait_job`, and `run_command`'s `wait_s` saves the turn for a job that ends within seconds. A `shell-gate wait` program in the VM, MCP tasks and other ways to wait without polling are recorded on the [roadmap](../roadmap/waiting-without-polling.md).
+- **Decision:** the first release has no program that follows a job outside the model. The agent follows a job with `wait_job`, and `run_command`'s `wait_s` saves the turn for a job that ends within seconds.
 - **Why:** `wait_job` works in every MCP client. The waiter saves the most only where the client wakes the agent when a background command exits, which as of 2026-11-16 only Claude Code clearly does, and it needs a second install in the VM and a token of its own. MCP tasks are not implemented in the official Python SDK, and only Claude Code supports them as a whole.
-- **Rejected for now:** `shell-gate wait` in the first release; MCP tasks; a `wait_job` that waits until the job ends; Claude Code channels.
+- **Rejected:** a `wait_job` that waits until the job ends, which a client that gives up after 60 seconds turns into an error instead of an answer, and which would notice a hung job only at `timeout_s`; Claude Code channels, a research preview for one client only that needs a relay in the VM.
+- **Roadmap:** a `shell-gate wait` program in the VM that follows a job, and MCP tasks, in [waiting-without-polling.md](../roadmap/waiting-without-polling.md).
 
-### 59. The tail is an argument on `read_output`; search is its own tool
+### 64. The tail is an argument on `read_output`; search is its own tool
 
 *2026-11-16*
 
@@ -495,15 +555,16 @@ Each entry records what was decided, why, and what was rejected. Entries are gro
 - **Why:** an argument fits when the answer keeps its shape, and the tail is still lines and a cursor. A search answers with matches and line numbers, so as an argument it would make one tool return two shapes depending on what was passed.
 - **Rejected:** separate `tail_output` and `search_output` tools; both as arguments on `read_output`.
 
-### 60. `search_output` takes plain text, not a regular expression
+### 65. `search_output` takes plain text, not a regular expression
 
 *2026-11-16*
 
-- **Decision:** the `pattern` of `search_output` is plain text, with an optional `ignore_case`. Regular expressions are on the roadmap.
+- **Decision:** the `pattern` of `search_output` is plain text, with an optional `ignore_case`.
 - **Why:** a regular expression from the agent would run inside the layer, and Python's `re` has no time limit, so one bad pattern could stall the gate for every job. Plain text covers what an agent searches job output for.
-- **Rejected for now:** regular expressions, with or without a time limit.
+- **Rejected:** regular expressions with no time limit.
+- **Roadmap:** regular expressions under a time limit, in [regex-search.md](../roadmap/regex-search.md).
 
-### 61. An answer that carries output holds at most 32 KB
+### 66. An answer that carries output holds at most 32 KB
 
 *2026-11-16*
 
@@ -511,15 +572,15 @@ Each entry records what was decided, why, and what was rejected. Entries are gro
 - **Why:** every line stays in the agent's context and is paid for on every later turn. Counting the whole answer, not the line text, keeps the format of the answer from pushing it over. Claude Code saves an answer over 50,000 characters to a file and gives the model only its path, and warns the person over 10,000 tokens; 32 KB, about 9,000 to 10,000 tokens, stays under both, and under the other limits known, though no client is promised to keep a full page whole.
 - **Rejected:** 64 KB, which with its JSON goes over 50,000 characters, so every full page would reach Claude Code as a file path; 48 KB, just under that limit, which leaves no margin and costs half as much again on every later turn; a line limit alone, which lets a few very long lines fill the context.
 
-### 62. A `read_output` page holds 100 lines by default
+### 67. A `read_output` page holds 100 lines by default
 
 *2026-11-16*
 
-- **Decision:** `read_output` returns 100 lines unless `max_lines` asks for another number, up to 1,000; a larger `max_lines` is refused. A page also ends at 32 KB, as decision 61 says.
+- **Decision:** `read_output` returns 100 lines unless `max_lines` asks for another number, up to 1,000; a larger `max_lines` is refused. A page also ends at 32 KB, as decision 66 says.
 - **Why:** the default is what the agent gets when it does not choose, and it often does not. `read_output` is used on purpose, mostly around a match or step by step through an output, where 100 lines is plenty at about 2,500 tokens. Up to 1,000 lets short lines use the whole 32 KB, which bounds longer ones first.
 - **Rejected:** 200 lines by default, which doubles what every unscoped read leaves in the context; no line limit beyond 32 KB, which leaves the agent no way to ask for a small page.
 
-### 63. A line over 4 KB is cut in an answer, and read whole on its own up to 32 KB
+### 68. A line over 4 KB is cut in an answer, and read whole on its own up to 32 KB
 
 *2026-11-16*
 
@@ -527,7 +588,7 @@ Each entry records what was decided, why, and what was rejected. Entries are gro
 - **Why:** the 32 KB cap already bounds the cost, but without a cut one huge line, such as a JSON blob, would push every other line out of a page or a tail. 4 KB is about 1,000 tokens, far longer than a log line. A lower cut saves little, because a cut line that matters costs a whole extra turn to fetch. Lines over 32 KB are rare and avoidable by the command's author, so reading inside a line is not worth another argument.
 - **Rejected:** no cut, which lets one line fill an answer; cutting at 2 KB; an argument to read a line from a given byte onwards.
 
-### 64. Output lines are sent as one numbered block of text
+### 69. Output lines are sent as one numbered block of text
 
 *2026-11-16*
 
@@ -535,7 +596,7 @@ Each entry records what was decided, why, and what was rejected. Entries are gro
 - **Why:** every character stays in the agent's context. On 100 lines of typical `apt` output, the numbered text is 9% larger than the bare lines and an object per line 60%, and the gap in tokens is wider still, because keys, quotes and braces cost tokens of their own. The line numbers are worth their cost, because an agent that has to count lines gets them wrong; the stream costs one character a line instead of a repeated key. Escaped text that is not ASCII grows about five times. A client may cut a long answer on its way to the model without saying so, which the server cannot prevent but can make visible: a missing end line shows the cut, and placing `cursor` after the block means a cut takes it too, instead of leaving a cursor that claims a full page. What identifies the job comes first, so no cut loses it.
 - **Rejected:** the small fields first, where a cut leaves a `cursor` that claims a full page; a cut made visible only by the missing fields, which an agent may not notice; an object per line, with or without short keys; an array of strings, which is a little smaller but drops the line numbers and the stream; bare lines with only the first line's number.
 
-### 65. Every answer is one text block of compact JSON, with no `structuredContent`
+### 70. Every answer is one text block of compact JSON, with no `structuredContent`
 
 *2026-11-16*
 
@@ -543,15 +604,15 @@ Each entry records what was decided, why, and what was rejected. Entries are gro
 - **Why:** the spec asks a tool that returns `structuredContent` to send the same JSON as text too, so every answer would travel twice. Some clients pass both copies to the model, doubling the cost; several bug reports against Claude Code say it passes only `structuredContent`, so the text would be lost there; some clients read only text. Indentation adds about half again and tells the agent nothing, while a line's own indentation, such as a Python traceback's, is part of what it says.
 - **Rejected:** `structuredContent` with a text copy, as the spec suggests; `structuredContent` alone, which clients that read only text never see; the small fields and the output lines as two text blocks, which saves the 1% that escaping costs but splits every answer in two; indented JSON.
 
-### 66. A refused call lists every problem at once, one short line each
+### 71. A refused call lists every problem at once, one short line each
 
 *2026-11-16*
 
-- **Decision:** a call the layer refuses answers with `isError: true` and one text block of compact JSON holding `errors`: every problem found, up to 10, each one line of at most 300 characters written by the layer, saying which field is wrong and what is allowed. A list of allowed values that does not fit ends with `and N more`. An error is a mistake in the call itself: tool arguments outside the tool's schema, a `cmd` that breaks the name rules, `args` that fail the command's schema, a `target` that names no known target, or no target with no `default_target`. A denial is the gate saying no to a well-formed call, and is not an error: `run_command` answers normally with `decision: denied` and its reason when the command does not exist, its pack is refused, it is broken or disabled, the target is not allowed for it, or its validator says no. Both are written to the audit log. Errors in the MCP protocol itself stay the SDK's JSON-RPC errors. An answer that shows the agent does not know the gate, a `cmd` that breaks the name rules, a command that does not exist or an unknown `pack`, carries a `hint` of at most 300 characters: what the gate is for, that local work belongs in the agent's own shell, the flow, and `load_instructions` for the full guide.
+- **Decision:** a call the layer refuses answers with `isError: true` and one text block of compact JSON holding `errors`: every problem found, up to 10, each one line of at most 300 characters written by the layer, saying which field is wrong and what is allowed. A list of allowed values that does not fit ends with `and N more`. An error is a mistake in the call itself: tool arguments outside the tool's schema, a `cmd` that breaks the name rules, `args` larger than the command's size limit or failing its schema, a `target` that names no known target, or no target with no `default_target`. A denial is the gate saying no to a well-formed call, and is not an error: `run_command` answers normally with `decision: denied` and its reason when the command does not exist, its pack is refused, it is broken or disabled, the target is not allowed for it, the token already has as many active jobs as its limit allows, or its validator says no. Both are written to the audit log. Errors in the MCP protocol itself stay the SDK's JSON-RPC errors. An answer that shows the agent does not know the gate, a `cmd` that breaks the name rules, a command that does not exist or an unknown `pack`, carries a `hint` of at most 300 characters: what the gate is for, that anything else is outside it, the flow, and `load_instructions` for the full guide.
 - **Why:** each retry is a full turn that sends the agent's whole context again, so naming every problem at once saves a turn for each problem after the first. Writing the messages in the layer keeps them short: a JSON Schema library's own message can repeat a whole large object. A stated cut follows the rule that nothing is silent. An agent that tries `run_command(cmd="ls -la")` most likely never received the instructions and wants its own shell, so the answer it is already reading is the place to tell it, at no cost to an agent that knows the gate. A mistake in the call is the agent's to fix, while a denial tells it that no rewording will help; logging both shows an agent that keeps getting a call wrong as clearly as one that keeps asking for something forbidden.
-- **Rejected:** only the first error; the JSON Schema library's messages as they are; a hint that only says to load the instructions, which an agent cannot do itself; denials as errors; every refusal as a denial; leaving errors out of the audit log.
+- **Rejected:** only the first error; the JSON Schema library's messages as they are; a hint that tells the agent to use its own shell or tools, which some clients do not have; a hint that only says to load the instructions, which an agent cannot do itself; denials as errors; every refusal as a denial; leaving errors out of the audit log.
 
-### 67. The server teaches the agent through short, size-limited `instructions` and tool descriptions
+### 72. The server teaches the agent through short, size-limited `instructions` and tool descriptions
 
 *2026-11-16*
 
@@ -559,17 +620,26 @@ Each entry records what was decided, why, and what was rejected. Entries are gro
 - **Why:** every MCP client receives the instructions with nothing to install, and they ship with the server, so they never describe an older version of the tools. A plugin would serve one client only, and could not carry the connection settings, which differ on every laptop and include a token. The guidance is paid for on every turn of every session. Claude Code defers MCP tools by default, so the instructions are the one text the model always has, even when the gate is not used, and it cuts instructions and upfront descriptions at 4,096 characters. Without `alwaysLoad`, a session that never uses the gate pays nothing for the tool definitions, and one that does pays a single lookup, which the load-on-demand line asks for: loading the tools one at a time costs a full turn each, against about 25 tokens a turn for the line. A test turns quiet growth into a failed build. Claude Code and Cursor are known to pass the instructions to the model, but not every client is, so the flow, which an agent most needs, also sits in the first tool it calls, and the whole guide is one call away, sent from the same text so it can never drift.
 - **Rejected:** a skill or plugin bundled with the server, now or on the roadmap; dropping the load-on-demand line, or naming one client in it; `alwaysLoad` on every tool, which charges every session for the definitions; repeating the rules in both the instructions and the tool descriptions; no size limit.
 
-### 68. `list_jobs` lists the caller's jobs one line each, and `cancel_job` answers with the final state
+### 73. `list_jobs` lists the caller's jobs one line each, and `cancel_job` answers with the final state
 
 *2026-11-16*
 
-- **Decision:** `list_jobs(status, limit)` lists the caller's own jobs, newest first, one line each: id, state, command, target and how long ago it was requested. `status` filters by one job state, or `active` for running and waiting jobs; `limit` is 20 when left out, up to 100, and `more` says whether there were older ones. `cancel_job(job_id)` answers in `wait_job`'s shape with no lines once the job has ended or the layer has given up stopping it, with `kill_confirmed` for a job that ran; a job that had already ended is left as it was and answers with `already_ended: true`.
+- **Decision:** `list_jobs(statuses, limit, since_m)` lists the caller's own jobs, newest first, one line each: id, state, command, target, how long ago it was requested, and its arguments as compact JSON, each value cut at 300 characters with its full length. `statuses` filters by one or more job states, and every state is listed when it is left out; `limit` is 5 when left out, up to 100, and `more` says whether there were older ones; `since_m` lists only the jobs requested in the last `since_m` minutes, from 1 to 86,400, which is 60 days, and sets no time limit when it is left out. `cancel_job(job_id)` answers in `wait_job`'s shape with no lines once the job has ended or the layer has given up stopping it, with `kill_confirmed` for a job that ran; a job that had already ended is left as it was and answers with `already_ended: true`.
 - **Why:** `list_jobs` is how an agent finds its work again, and a line per job keeps that cheap, as for the other listings. A `cancel_job` that answered before the command stopped would leave the agent unsure whether it had, so it waits for the outcome within the 30 seconds a call may take, and says plainly when there was nothing to stop.
 - **Rejected:** one JSON object per job; listing every job ever kept; a `cancel_job` that answers at once and leaves the agent to check.
 
+### 74. A job belongs to the token that started it, and a token may have at most 20 active jobs
+
+*2026-11-16*
+
+- **Decision:** `list_jobs` shows only the caller's jobs, and any other token's job answers `no such job`, like an unknown id. Job ids carry a random part. A token may have at most 20 active jobs, running or waiting for approval, or `limits.active_jobs_per_token`; past that, `run_command` is denied, saying how many are active. A waiting job counts as if it were approved, so it always has its place when a person approves it.
+- **Why:** each client has its own token, so one client must not see, read or cancel another's work, nor guess its ids. An agent in a loop, or one that starts many jobs by mistake, must not fill the laptop and the targets with connections and processes.
+- **Rejected:** jobs every token can see and stop; sequential job ids; one limit for the whole instance, which lets one busy client use up every other client's place; no limit at all.
+- **Roadmap:** sharing jobs between tokens, in [sharing-jobs.md](../roadmap/sharing-jobs.md).
+
 ## Engineering
 
-### 69. The layer needs Python 3.12 or newer
+### 75. The layer needs Python 3.12 or newer
 
 *2026-11-16*
 
@@ -577,15 +647,15 @@ Each entry records what was decided, why, and what was rejected. Entries are gro
 - **Why:** it is the system Python on Ubuntu 24.04 LTS and is supported until October 2028. Testing the lowest version keeps newer features from slipping in.
 - **Rejected:** 3.11, which loses support a year earlier; requiring the newest Python, which most systems do not ship.
 
-### 70. shell-gate-mcp is published on PyPI and installed with `uv tool install` or `pipx`
+### 76. shell-gate-mcp is published on PyPI and installed with `uv tool install` or `pipx`
 
 *2026-11-16*
 
 - **Decision:** the package is published on PyPI. The docs install it with `uv tool install`, with `pipx install` as the alternative, and the approval channels as extras. The command lands at `~/.local/bin/shell-gate`, which the service files use. A plain `pip install` into the system Python is discouraged.
 - **Why:** `uv` brings its own Python where the system has none recent, which covers macOS, and both tools give the layer an isolated environment. Installing into the system Python is refused on current Ubuntu, Debian and Homebrew, and forcing it can break the system's own packages.
-- **Rejected:** `pip install` into the system Python; system packages such as `.deb` or Homebrew formulae for the first release.
+- **Rejected:** `pip install` into the system Python; system packages such as `.deb` or Homebrew formulae, since MCP servers ship through their language's own registry, and the layer runs as the engineer's own user rather than as a system-wide service.
 
-### 71. Development uses `uv`, with a committed `uv.lock`
+### 77. Development uses `uv`, with a committed `uv.lock`
 
 *2026-11-16*
 
@@ -593,7 +663,7 @@ Each entry records what was decided, why, and what was rejected. Entries are gro
 - **Why:** one tool covers the Python versions, the environment, the lock and the build, and a lock that changes only on purpose means no library update reaches the layer unchosen. Ranges in the package let installs pick up security fixes.
 - **Rejected:** unpinned development dependencies; pinning exact versions in the published package.
 
-### 72. `tox` runs `pytest` with 100% branch coverage and the quality tools, locally and in CI
+### 78. `tox` runs `pytest` with 100% branch coverage and the quality tools, locally and in CI
 
 *2026-11-16*
 
@@ -601,7 +671,7 @@ Each entry records what was decided, why, and what was rejected. Entries are gro
 - **Why:** one command that runs exactly what CI runs gives a developer CI's answer before pushing, and keeps the list of checks in one file. The layer is a gate, so every branch must be seen to work, and several quality tools catch different kinds of mistake. `pydocstyle` is not among them: its project was archived in 2023 and gets no more fixes, so a newer Python could break it with nobody to repair it.
 - **Rejected:** a list of checks kept in the CI configuration; coverage below 100%; `pydocstyle`, even while it still works; replacing it with `ruff`'s `D` rules.
 
-### 73. Tool settings live in `setup.cfg`, with `mypy` in strict mode
+### 79. Tool settings live in `setup.cfg`, with `mypy` in strict mode
 
 *2026-11-16*
 
@@ -609,15 +679,15 @@ Each entry records what was decided, why, and what was rejected. Entries are gro
 - **Why:** strict typing from the first line costs little and catches the unchecked `None` that would skip a check in a gate. A global `ignore_missing_imports` would let a misspelled import become `Any` without a word. `pylint` already reports unused imports, so ignoring `F401` loses nothing.
 - **Rejected:** a global `ignore_missing_imports`; implicit `Optional` (`no_implicit_optional = False`); the Django- and Python 2-only settings, `skip = migrations` and `[wheel] universal`.
 
-### 74. Unit tests use a fake runner; integration tests use a throwaway OpenSSH server
+### 80. Unit tests use a fake runner; integration tests use a throwaway OpenSSH server
 
 *2026-11-16*
 
 - **Decision:** the layer sends commands through one runner per protocol. Unit tests replace it with a fake runner that records the exact `ssh` command line, arguments and standard input, and assert on them. Integration tests on Linux CI run against an OpenSSH server in a throwaway container, set up like a real target.
-- **Why:** the fake runner makes the safety-critical details, such as quoting and the forced options, fast to test on both systems. The real server proves those assumptions about SSH hold: host key refusal, `from=`, dropped connections and `bash -s`.
+- **Why:** the fake runner makes the safety-critical details, such as quoting and the forced options, fast to test on both systems. The real server proves those assumptions about SSH hold: host key refusal, `from=`, dropped connections, and a script that arrives whole and runs detached.
 - **Rejected:** unit tests only, which would trust assumptions about SSH that nothing checks; tests that need a real server for every run.
 
-### 75. The tests bring a sample pack and one broken pack per startup check
+### 81. The tests bring a sample pack and one broken pack per startup check
 
 *2026-11-16*
 
@@ -625,10 +695,10 @@ Each entry records what was decided, why, and what was rejected. Entries are gro
 - **Why:** real packs live elsewhere, so the engine needs its own. A pack broken in one way proves each fail-hard rule on its own, and the pack with several problems proves that startup reports them all in one pass.
 - **Rejected:** testing against a real pack from another repository; one broken pack for all the checks.
 
-### 76. Releases are gated by a scripted end-to-end check on both systems; no agent behaviour is tested
+### 82. Releases are gated by a scripted end-to-end check on both systems; no agent behaviour is tested
 
 *2026-11-16*
 
 - **Decision:** every change runs the unit tests on Linux and macOS and the integration tests on Linux. Before each release, a scripted MCP client with no AI runs an end-to-end check on Linux and on a real Mac, each with a VM. No test checks how an AI agent uses the gate.
 - **Why:** a scripted client gives the same result every time, so it can gate a release. The project promises that the server follows the MCP specification and that its guidance is written for no one client; how a model acts on that guidance varies between models, clients and runs, and is not promised, so it is not tested either. The layer's safety never depends on the agent, and the guidance is improved from what is seen in use.
-- **Rejected:** agent scenarios, by hand or scripted, before every release or when the guidance changes, in one client or several; a release check on Linux only.
+- **Rejected:** agent scenarios, by hand or scripted, before every release or when the guidance changes, in one client or several; testing with a particular agent, such as OpenClaw, which would amount to promising that client; a release check on Linux only.

@@ -22,8 +22,6 @@
 | Gemini CLI | Only with `backgroundCompletionBehavior: inject`, which is not the default |
 | Cursor, OpenAI Codex CLI | No; asked for in their trackers |
 
-**Set aside along the way:**
+**Another way, also set aside for later:**
 
 - **MCP tasks** (`io.modelcontextprotocol/tasks`), where the client itself polls and wakes the model: the official Python SDK has not implemented the extension, and only Claude Code supports it as a whole.
-- **A `wait_job` that waits until the job ends:** clients that give up after 60 seconds return an error instead of an answer, and a hung job would be noticed only at `timeout_s`.
-- **Claude Code channels:** a research preview for Claude Code only, needing a relay in the VM.

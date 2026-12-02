@@ -21,7 +21,6 @@ These docs are the single record of every decision and rule. Nothing about the d
 | [testing.md](testing.md) | How the layer is tested: the fake runner, a throwaway SSH server, the test packs and the release checks |
 | [failure-handling.md](failure-handling.md) | Fail hard, nothing silent: startup checks and runtime failure states |
 | [decisions.md](decisions.md) | Every decision, with its reason and the alternatives that were rejected |
-| [planning-tasks.md](planning-tasks.md) | The planning work left: everything proposed or still undecided |
 
 ## Ground rules
 
@@ -32,6 +31,11 @@ These docs are the single record of every decision and rule. Nothing about the d
 5. **Arguments are named, typed and closed.** Every argument has a name and a type, and anything unknown is rejected.
 6. **No log, no run.** A request that cannot be written to the audit log first is refused.
 
+These rules hold for every setup but two, each of which the engineer chooses knowingly:
+
+- **A `self` target whose `run_as` is the layer's own user** can reach everything the layer can, including the keys, `commands/` and `shell-gate approve`, as [targets.md](targets.md#the-laptop-as-a-target-self) warns.
+- **An MCP client on the laptop itself,** through a loopback `listen` address, which is meant for development and testing only. A client that runs as the layer's own user can reach everything the layer can, as [topology.md](topology.md#where-the-server-listens) warns.
+
 ## How to read these docs
 
-What is written in the documents above is decided. Anything proposed but not yet confirmed has a task in [planning-tasks.md](planning-tasks.md), and the other documents mark it as **(open)** where it comes up. Work set aside for after the first release is in [docs/roadmap/](../roadmap/README.md), and nothing there is decided.
+What is written in the documents above is decided. Anything proposed but not yet decided is marked **(open)** where it comes up. Work set aside for after the first release is in [docs/roadmap/](../roadmap/README.md), and nothing there is decided.

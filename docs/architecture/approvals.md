@@ -4,7 +4,7 @@ A command with `execution: manual` never runs on the agent's word alone. `run_co
 
 ## Where an approval comes from
 
-**An approval never passes through anything an agent controls.** It comes from the laptop, or from a channel the agent's VM cannot reach.
+**An approval never passes through anything an agent controls.** It comes from the laptop, or from a channel the agent's VM cannot reach. The exceptions are the two setups named after the [ground rules](README.md#ground-rules).
 
 - **Not through the MCP client.** MCP lets a client ask its user a question, but the client runs in the VM, where the agent works, so a "yes" from there cannot be trusted.
 - **Not through another AI agent,** such as an assistant that reads chat messages and acts on replies. A command's arguments could carry text written to fool it, and a misread reply would become an approval nobody gave. An approval is a button pressed by a person, with nothing in between that decides for itself.
@@ -24,6 +24,7 @@ shell-gate reject j-123
 - **Any process of that user can approve.** That includes a laptop command whose `run_as` is the layer's own user, as [targets.md](targets.md#the-laptop-as-a-target-self) states among that setup's risks.
 - **A decision from the laptop is logged as the laptop user,** like one from a channel is logged with its app's user.
 - **When the server is not running,** they say so and change nothing.
+- **What the agent wrote is shown escaped.** `shell-gate pending` shows the token that asked, as the channels do, and shows control characters, escape sequences and invisible or direction-changing characters in the arguments as escapes such as `\x1b` and `\u202e`, as the channels do, so a request can never make the terminal show something it is not.
 
 ## Channels
 
@@ -35,6 +36,7 @@ A channel brings each approval request to wherever the person is, and their answ
 - **Outgoing connections only.** A channel connects out from the laptop to its service; nothing on the internet ever connects to the laptop.
 - **The layer decides, not the channel.** A channel only carries messages. The layer checks every answer: that it is for a job that is waiting, that its button has not been used before, and that it comes from an allowed person. Anything else is ignored, and the person who pressed the button is told why.
 - **Every channel and the laptop commands stay in step.** A job can be decided once, wherever the first answer comes from. Every message about it is then edited to show who decided, where, and when.
+- **Every request names the token that asked,** such as `from claude-code-vm`: the name the engineer gave it with `shell-gate token create`, which only the client holding that token can use. With several clients, the person can tell which one wants the command, and a request from a token they don't expect stands out. The `clientInfo` a client reports about itself when it connects is not shown, since anything holding the token could report anything.
 - **Every request shows the exact command, arguments and target** that will run, as plain text that the app never reads as formatting. The arguments are written by the agent, so nothing in them may make a request look like something else.
   - **Characters that cannot be seen,** such as control characters, zero-width spaces or right-to-left marks, are shown as escapes such as `\u202e`.
   - **Each value is shown up to 300 characters,** with its full length when it is longer. A request cut that way has no Approve button in the channel: it is approved on the laptop with `shell-gate approve`, after `shell-gate pending` shows it whole. Reject still works.

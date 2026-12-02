@@ -14,11 +14,12 @@ An instance is one running MCP server with its own configuration. The configurat
 
 The server reads `config.yaml` once, when it starts, and never again while it runs, so an edit applies only through one of two steps:
 
-- **`shell-gate reload`** runs every startup check on the file as it is now, as listed in [failure-handling.md](failure-handling.md#at-startup-refuse-to-start). When any check fails, it lists every problem and changes nothing: the running server keeps the configuration it has. When all pass, it tells the running server through `control.sock`, the same socket as the approval commands, and the server applies the new configuration and logs the change.
+- **`shell-gate reload`** runs the startup checks on `config.yaml` as it is now, including that every override names a pack or command that exists, as listed in [failure-handling.md](failure-handling.md#at-startup-refuse-to-start). When any check fails, it lists every problem and changes nothing: the running server keeps the configuration it has. When all pass, it tells the running server through `control.sock`, the same socket as the approval commands, and the server applies the new configuration and logs the change. Packs are not part of it.
+- **A start or a reload that passes keeps a copy of what it applied.** Once every check has passed, and before the server applies it, the server at startup, or `reload`, copies `config.yaml` to `config.yaml.<YYYYMMDD-HHMMSS>.bak` next to it, such as `config.yaml.20261202-133916.bak`, readable only by its owner, since it holds the channel tokens. A file identical to the latest copy is not copied again, and a start or a reload that fails makes no copy. Copies are never removed by the layer.
 - **A restart** reads the file again, and refuses to start if it is broken.
 - **`reload` refuses a change to `listen` or `storage`,** naming it, because the server cannot move its address or its folder while it runs; those take a restart.
 - **Jobs are not disturbed.** A running job carries on. A job waiting for approval runs only if its execution and target group are still what they were when it was requested, as described in [approvals.md](approvals.md#while-a-job-waits).
-- **`tokens.yaml` and `known_hosts` are read on every use,** so `shell-gate token revoke` and `shell-gate target add` apply at once, with no reload.
+- **`tokens.yaml` and `known_hosts` are read on every use,** so `shell-gate token revoke`, `shell-gate target add` and `shell-gate jump add` apply at once, with no reload.
 
 ## How YAML is read
 
@@ -45,6 +46,20 @@ defaults:
 - **`timeout_s`** applies to every command whose `command.yaml` does not set its own. A command that needs a different limit sets `timeout_s` itself, and its value wins. Ten minutes covers most commands, and a hung one is killed instead of lingering; a long command, such as an upgrade, says so in its own `command.yaml`.
 - **`validator_timeout_s`** applies to every validator. A validator decides from the arguments and local data only, so it should finish in a fraction of a second; 5 seconds leaves room for a slow moment, and one that reaches it is broken. The engineer can raise it for the whole instance, up to 30 seconds; startup refuses a higher value with `validator_timeout_s must be at most 30`. The agent waits for the validator inside its `run_command` call, whose whole budget is 30 seconds, so a longer wait would run into the MCP client's own tool-call timeout. A validator that needs longer is doing work that belongs in the command itself.
 
+## Limits
+
+```yaml
+limits:
+  active_jobs_per_token: 20     # optional; 20 when left out
+  max_request_kb: 1024          # optional; 1024 when left out
+  max_args_kb: 64               # optional; 64 when left out
+```
+
+- **A token may have at most 20 active jobs at once,** or `active_jobs_per_token`. A job is active while it runs or waits for approval: a waiting job counts as if it were already approved, so it always has its place when a person approves it. Past that, `run_command` answers `decision: denied`, saying how many of the token's jobs are active, and the agent waits for one to end. An agent in a loop, or one that starts many jobs by mistake, then cannot fill the laptop and the targets with connections and processes, and one client's jobs never take another's place.
+- **A request larger than 1 MB is refused,** or `max_request_kb`, before it reaches the MCP SDK, and logged like any refused request. Nothing oversized ever reaches the server's handlers.
+- **A `run_command`'s `args` may be at most 64 KB,** or `max_args_kb`, counted as compact JSON. Larger `args` are refused with an error, such as `args: 210 KB, at most 64 KB`. That keeps every argument well within a target's command line, the audit log and a validator's input.
+- **A pack or a command may set a lower limit,** with `max_args_kb` in its `pack.yaml` or `command.yaml`, never a higher one: startup, `pack install` and `pack update` refuse a value above the instance's. The engineer may set any limit, higher too, for a pack or a command with `command_overrides.max_args_kb`, as described in [commands.md](commands.md#local-overrides). A command's own value beats its pack's, which beats the instance's, and an override beats them all.
+
 ## Written by hand only
 
 `config.yaml` is the engineer's file. No `shell-gate` command ever writes to it. What a command needs to save goes in a file of its own, next to `config.yaml`:
@@ -52,23 +67,26 @@ defaults:
 ```
 ~/.config/shell-gate/
 ├── config.yaml      ← written by hand only
-├── known_hosts      ← written by shell-gate target add
+├── config.yaml.<YYYYMMDD-HHMMSS>.bak   ← written at startup and by shell-gate reload: one copy per configuration applied
+├── known_hosts      ← written by shell-gate target add and jump add
 ├── tokens.yaml      ← written by shell-gate token create and revoke: names and hashes only
-└── keys/            ← written by shell-gate target init and rotate-key: one <target>_ed25519 per SSH target
+├── commands/        ← written by shell-gate pack, and by hand for a local pack: the packs and packs.lock
+└── keys/            ← written by shell-gate target init and rotate-key, and jump init and rotate-key: one target-<name>_ed25519 per SSH target and one jump-<name>_ed25519 per jump host
 ```
 
 - **Why:** a command that rewrites YAML loses the engineer's comments and layout, and can clash with an edit open in their editor.
-- **Each of these files and folders can be read only by its owner,** and startup refuses them otherwise, as it does `config.yaml`.
-- **They always sit next to the configuration file in use.** With `--config <path>`, they sit next to that file, so two instances never share keys, host keys or tokens.
+- **`known_hosts`, `tokens.yaml` and `keys/` can be read only by their owner,** and startup refuses them otherwise, as it does `config.yaml`.
+- **They always sit next to the configuration file in use.** With `--config <path>`, they sit next to that file, so two instances never share keys, host keys, tokens or packs.
 
 ## What it holds
 
 | Section | Described in |
 |---|---|
 | `listen` | [topology.md](topology.md#network-rules) |
-| `targets`, `target_groups`, `default_target`, `default_group` | [targets.md](targets.md) |
+| `targets`, `jump_hosts`, `target_groups`, `default_target`, `default_group` | [targets.md](targets.md) |
 | `approvals` | [approvals.md](approvals.md#in-the-configuration) |
 | `defaults` | [Defaults](#defaults), below |
+| `limits` | [Limits](#limits), below |
 | `storage` | [Storage](#storage), below |
 | `command_overrides`: `execution` and `targets` | [commands.md](commands.md#local-overrides) and [targets.md](targets.md#who-may-run-where-groups) |
 
@@ -96,6 +114,7 @@ storage:
 - **A second instance must say where its storage goes.** A configuration file other than the default must set `storage.dir`, and startup refuses it otherwise, so two instances never write into one audit log by accident.
 - **One server per folder.** A running server holds a lock on its storage folder, and a second server started on the same folder stops at once: `another shell-gate server is using ~/.local/state/shell-gate`.
 - **Only its owner can read it,** like the configuration, because job output can hold anything a command printed.
+- **A job's output has no size limit,** bounded only by its `timeout_s`. Keeping the disk from filling, here or in a target's `job_dir`, is the engineer's concern in the first release. Rotating or capping job output, and notifications as it grows, are on the [roadmap](../roadmap/job-output-growth.md).
 
 ### Cleaning up job folders
 
