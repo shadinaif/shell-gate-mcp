@@ -51,7 +51,7 @@ command_overrides:
 They sit in the instance's configuration file, described in [configuration.md](configuration.md).
 
 - **A target's name follows the same rules as a namespace:** a lowercase letter first, then lowercase letters, digits and hyphens.
-- **`protocol` is `ssh` or `self`.** Other protocols can be added later without changing the interface.
+- **`protocol` is `ssh` or `self`.**
 - **The agent sees only a target's name and description,** never its host, user, key or anything else about how it is reached.
 - **Unknown fields are refused,** like everywhere else.
 
@@ -105,7 +105,7 @@ ssh -F none -i <key> -o IdentitiesOnly=yes
 | `BatchMode=yes` | SSH never stops to ask for a password or a yes |
 | `PermitLocalCommand=no` | Nothing runs on the laptop as part of the connection |
 | No forwarding | The connection carries the command and nothing else; in particular, the target never gets the owner's SSH agent |
-| `ServerAlive*` | A dropped connection is noticed within about 45 seconds, and the layer reconnects to follow the job, as described in [A remote command runs detached](#a-remote-command-runs-detached) |
+| `ServerAlive*` | A dropped connection is noticed within about 45 seconds, and the layer reconnects to follow the job, as described in [wrappers.md](wrappers.md#surviving-the-layer) |
 
 **`host`, `port` and `user` come from the target's definition.**
 
@@ -133,36 +133,9 @@ A target that is reached through another machine names it in `jump`, one of the 
 - **A changed host key is refused on every call,** before anything runs: `host key for lxd-host changed; run shell-gate target add lxd-host to confirm the new key`. This stops anyone who takes over the server's address from receiving commands.
 - **The audit log records the host key fingerprint** with every job.
 
-### A remote command runs detached
+### How a command runs on an SSH target
 
-Without a terminal, which `restrict` forbids anyway, a command whose SSH connection drops gets no signal, but its output has nowhere to go, and its next write usually ends it. A laptop drops connections whenever it sleeps or changes network, so a remote command never depends on its connection:
-
-- **Every remote command runs detached on the target,** on every SSH target, with no setting to turn it off, in a process group of its own, and writes its output, and finally its exit code, to files in a folder for its job on the target, `<job_dir>/<job id>/`, readable only by the target user. The layer follows those files over SSH, as described below.
-- **`job_dir` is `~/.shell-gate/jobs/` by default,** in the target user's home. A target may set its own `job_dir`, such as for a user with no home folder it can write to: an absolute path, or one starting with `~/`, which is expanded on the target. Anything else stops startup. A folder whose parent the user cannot write to, such as under `/var/lib`, is created by the engineer beforehand. A `job_dir` may contain spaces, on Linux and macOS alike, so the wrapper quotes it, and every path under it, wherever it uses one, and the tests run a job in a `job_dir` with a space in its name.
-- **Before using `job_dir`, the wrapper and `target test` check it:** it is a real folder, not a link, owned by the target user, readable only by that user, and the user can create files in it. Otherwise they refuse, so job output never lands in a folder another user prepared. `target test` creates the folder when it does not exist, and fails when it cannot.
-- **Changing a target's `job_dir` while its jobs run loses them.** The layer looks for a job's files in the target's current `job_dir`, so a job started in the old one can no longer be followed or cleaned up there. The docs warn the engineer to change it only when the target has no running job.
-- **A dropped connection does not touch the command.** The layer reconnects and carries on following the job from where it was.
-- **The wrapper streams the output over the same connection.** After detaching the command, it stays connected and sends the `output` file's new lines as they are written, until the `exit` file appears and the file has been read to its end. The stream is framed, so the layer tells the output apart from the wrapper's own messages, such as the process group's id.
-- **The layer keeps its place as a byte offset,** the number of bytes of `output` it has read, saved in the job's folder on the laptop, so a restarted server knows it too. After a drop or a restart, it opens a new connection and runs the wrapper in a mode that streams `output` from that offset onward.
-- **Only one reader per job.** The streaming part of the wrapper writes its process id to `reader.pid` in the job's folder. A reader started after a drop stops the one named there before it starts, since an old reader on a dead connection would otherwise wait until its next write.
-- **The exit code is read from its file,** never from `ssh`'s own exit code, so a command that exits with 255 is never mistaken for a dropped connection. The wrapper writes the file when the command exits by itself. A command stopped by the layer or by the timer gets its final state, `cancelled` or `timed_out`, from whoever stopped it, not from a file. If something else ends the command, such as the target's out-of-memory killer, a person or a reboot, and no `exit` file and no process of the job is left, the job ends as `lost`, saying how it ended is unknown.
-- **The layer removes the job's folder on the target** as soon as it has read the job to its end, since every line is already in the job's `output.jsonl` on the laptop. A folder left behind, by a job that ended as `lost` or a removal that failed, is removed the next time the layer connects to that target, once no process of the job's group is left there, as `kill -0` on the group shows.
-- **The wrapper travels in the command line.** It is fixed code that ships with the engine, so it always matches the engine's version. The layer sends it as the command itself, `<bash 5> -c '<wrapper>'`, with the `ARG_` variables before it, each quoted. Nothing is installed on the target. It shows in `ps` while it starts, which is harmless, since it holds no secret.
-- **A script arrives on standard input, in the same connection.** A short wrapper saves it as `script.sh` in the job's folder and, only once the whole script has arrived, runs it detached with `bash` and its `ARG_` variables. The layer sends the script's length first, so a connection that drops while sending never runs half a script.
-- **stdout and stderr go into one `output` file,** each line marked by a small tagger in the wrapper as from stdout or stderr, so `!` for stderr keeps working. Lines from the two streams keep about the order in which they were written, as they always have over SSH, where the two travel apart and stdout is buffered; the order within each stream is exact.
-- **`bash` alone detaches the command,** the same on Linux and macOS: the wrapper turns on job control, `set -m`, which gives a background command its own process group, starts the command in the background with stdin from `/dev/null` and its output into the job's file, and lets it go with `disown`. Without a terminal there is no hang-up signal to guard against, so no new session is needed.
-- **After a drop, the layer tries to reconnect every 30 seconds** until the job's `timeout_s` passes. The job stays `running` meanwhile, and `wait_job` says `reconnecting: true`. If the target still can't be reached when `timeout_s` passes, the job ends as `timed_out` with `kill_confirmed: false`, saying the wrapper on the target stops it.
-- **The wrapper on the target keeps `timeout_s` too.** It starts a timer beside the command and, when `timeout_s` passes, records in the job's folder that it timed out, and then stops the command's process group itself, `TERM` then `KILL` after 10 seconds. The time limit then holds whether or not the laptop can reach the target. The layer still stops the command over a second connection when it can.
-- **A restarted server picks running jobs up again.** At its next start, it reconnects to each running job's target and reads on from where it stopped, under the same rules as after a dropped connection, as described in [mcp-interface.md](mcp-interface.md#why-jobs-and-not-one-call).
-
-### Stopping a remote command
-
-Closing an SSH connection does not stop the command at the other end, and a detached command never depends on its connection anyway. So the layer stops a remote command itself:
-
-- **Every remote command starts in a process group of its own,** through `bash`, and the first thing it sends back is that group's id. The layer keeps it in the job folder; it is never shown as output.
-- **On `cancel_job` or `timeout_s`,** the layer first records in the job's folder on the laptop that it is stopping the job, and why, so that a crash or restart right after cannot turn a stopped job into a `lost` one. It then opens a second connection, with the same key and options, and sends `TERM` to the whole group, then `KILL` 10 seconds later if anything is still running.
-- **The job's state says whether the kill was confirmed.** `cancelled` and `timed_out` carry `kill_confirmed`, false with the reason when the second connection fails or the group does not end, so the agent knows the command may still be running.
-- **On a `self` target,** the layer stops the group directly, as the `run_as` user.
+Every command runs through the SSH wrapper, which meets the interface every protocol's wrapper meets, as described in [wrappers.md](wrappers.md): it runs the command detached in a `job_dir` on the server, with the same clean environment as on every target, never the login's, streams its output back over the same connection, survives a dropped connection and a restart of the layer, keeps `timeout_s` itself, and is stopped over a second connection. Nothing of shell-gate's is installed on the server.
 
 ### The user on the server
 
@@ -188,7 +161,7 @@ Some work belongs on the laptop itself, on files and tools that live there and t
 
 - **`self` is a target the engineer defines,** like any other. It is never a fallback.
 - **`run_as` is required, and names a real user.** There is no default, so nobody gets the weaker setup without choosing it.
-  - **The user the layer runs as:** commands run directly. Nothing extra to set up, but a command with a pattern that is too loose can reach everything the layer can: its keys, `config.yaml` and the channel tokens, `commands/` and the audit log, and `shell-gate approve` for its own job. It is allowed, for a quick setup, and never quietly: the docs say plainly what such a target can reach, and startup says it again on the console and in the audit log for every such target.
+  - **The user the layer runs as:** commands run without `sudo`. Nothing extra to set up, but a command with a pattern that is too loose can reach everything the layer can: its keys, `config.yaml` and the channel tokens, `commands/` and the audit log, and `shell-gate approve` for its own job. It is allowed, for a quick setup, and never quietly: the docs say plainly what such a target can reach, and startup says it again on the console and in the audit log for every such target.
   - **Another user,** such as `shellgate-local`: commands run through `sudo -u <user>`. That user can reach the files its commands work on, through a shared group, but not the layer's files, so a mistake in a command cannot touch the gate itself. The docs give a setup script for the user, the group and the `sudo` rule, one for each system:
 
     | Step | Linux | macOS |
@@ -205,10 +178,19 @@ Some work belongs on the laptop itself, on files and tools that live there and t
   - shared directories outside any home folder, such as `/srv/shell-gate/`, owned by the shared group, for the files commands work on;
   - access control lists as an option, with `setfacl` on Linux and `chmod +a` on macOS, where group permissions are not fine enough.
 - **Commands run in the `run_as` user's home folder.** A command that needs another folder takes it as an argument.
-- **No shell in between.** An `exec` command runs directly from its list of arguments, so the SSH single-string trap does not apply. A script runs with `bash`, with its arguments as `ARG_` environment variables, as over SSH.
-- **The layer sets the whole environment.** `sudo` clears the environment by default, so the layer passes it through `env -i` itself: the `ARG_` variables, the `run_as` user's `HOME`, and a fixed `PATH` of the system's standard folders, with Homebrew's first on macOS. The same applies when `run_as` is the layer's own user, so a command never inherits the layer's own environment, and behaves the same whichever user it runs as.
-- **`bash` 5 or newer, on both systems.** Pack authors then write for one `bash`, whatever the laptop. Every current Linux distribution ships it. macOS ships `bash` 3.2, so on a Mac the engineer installs a newer one once with `brew install bash`, and the layer uses `/opt/homebrew/bin/bash`, or `/usr/local/bin/bash` on an Intel Mac, never the system's `/bin/bash`. The layer always calls `bash` by its full path, never through `PATH`.
+- **Through the `self` wrapper.** Every command, `exec` or script, runs through the `self` wrapper, as the `run_as` user, with the same command line and the same results as over SSH, as described in [wrappers.md](wrappers.md#the-self-wrapper). It runs detached, with its files in a `job_dir` in the `run_as` user's home, `~/.shell-gate/jobs/` unless the target sets its own, so it outlives a restart of the server and keeps its `timeout_s`.
+- **The layer sets the whole environment.** `sudo` clears the environment by default, so the layer passes it through `env -i` itself: the `run_as` user's `HOME` and the fixed `PATH` that every target gets, Homebrew's folders first, as described in [wrappers.md](wrappers.md#starting-a-command), with the `ARG_` variables in the command line. The same applies when `run_as` is the layer's own user, so a command never inherits the layer's own environment, and behaves the same whichever user it runs as.
+- **`bash` 5 or newer, on both systems.** Pack authors then write for one `bash`, whatever the laptop. Every current Linux distribution ships it. macOS ships `bash` 3.2, so on a Mac the engineer installs a newer one once with `brew install bash`, and the layer uses `/opt/homebrew/bin/bash`, or `/usr/local/bin/bash` on an Intel Mac, never the system's `/bin/bash`. The layer always calls `bash` by its full path, never through `PATH`: on every target, `self` or SSH, it tries `/opt/homebrew/bin/bash`, `/usr/local/bin/bash`, `/usr/bin/bash` and `/bin/bash` in that order and uses the first that is version 5 or newer. A `bash` installed anywhere else is linked into one of those folders, such as `/usr/local/bin/bash`.
   - **Both versions live side by side.** Homebrew's `bash` installs in its own folder. macOS protects `/bin/bash`, so it stays 3.2, and the system's own scripts, which call `/bin/bash`, keep using it. The login shell does not change either. The one visible difference is for the person's own scripts that start with `#!/usr/bin/env bash`: when Homebrew's folder comes first in `PATH`, they run with the newer `bash`.
+
+### The laptop over SSH, instead of `self`
+
+An engineer who prefers SSH can reach the laptop as an ordinary `ssh` target, `host: 127.0.0.1`, with a dedicated laptop user, instead of defining a `self` target. It is a supported setup, not a protocol of its own.
+
+- **It runs like any server:** through the SSH wrapper, with its own key, a pinned host key and `restrict,from="127.0.0.1"` in that user's `authorized_keys`. No `sudo` rule is needed; the user is created as for a `run_as` user.
+- **It needs an SSH server on the laptop,** which the layer neither installs nor configures: `openssh-server` on Linux, or Remote Login on macOS, which by default listens on every network interface and accepts passwords. Keeping it on the loopback address with keys only is the engineer's job, and some managed laptops forbid it.
+- **Commands get the same clean environment as on a `self` target,** the fixed `PATH` with Homebrew's folders first, since the SSH wrapper sets it, whatever the SSH login's own environment holds.
+- **A guide is planned for the user documentation,** with the steps on each system.
 
 ## Setting up a target
 
@@ -223,8 +205,8 @@ shell-gate target test lxd-host     # checks the target end to end
 
 `shell-gate target test <name>` checks a target the way a job would use it, without running anything from a pack.
 
-- **For an SSH target,** it connects exactly as the layer does for a job, with the target's key, its pinned `known_hosts` and every forced option. It then runs the two kinds of command the layer uses: `true` the way an `exec` command runs, and a one-line script, `exit 0`, the way a script runs, saved on the target and run detached. The second proves `bash` 5 or newer is there, called by its full path, as on a `self` target: Homebrew's on a Mac, never `/bin/bash`. It also sends a quoted test string and checks that the login shell passes it on exactly, which a shell other than a POSIX one, such as `fish` or `csh`, would not. Last, it starts a `sleep` in a process group of its own and stops it over a second connection, the way `cancel_job` does.
-- **For a `self` target,** it runs the same two as the `run_as` user, which, for another user, proves the `sudo -n -u <user>` rule works.
+- **For an SSH target,** it connects exactly as the layer does for a job, with the target's key, its pinned `known_hosts` and every forced option. It then runs the two kinds of command the layer uses: `true` the way an `exec` command runs, and a one-line script, `exit 0`, the way a script runs, saved on the target and run detached. The second proves a `bash` 5 or newer is found through the layer's fixed list, as on a `self` target: Homebrew's on a Mac, never `/bin/bash`. It also sends a quoted test string and checks that the login shell passes it on exactly, which a shell other than a POSIX one, such as `fish` or `csh`, would not. Last, it starts a `sleep` in a process group of its own and stops it over a second connection, the way `cancel_job` does.
+- **For a `self` target,** it runs the same steps through the `self` wrapper, as the `run_as` user: it checks the `job_dir`, runs the two kinds of command, checks that `/bin/sh` reads the quoted test string exactly, and starts and stops a `sleep`. For another user, that also proves the `sudo -n -u <user>` rule works.
 - **Every failure is named in plain words,** with SSH's own message next to it:
 
   | What failed | What it says |
@@ -232,9 +214,9 @@ shell-gate target test lxd-host     # checks the target end to end
   | No connection | The target cannot be reached at that address and port |
   | Host key does not match | The server's key changed; confirm it with `shell-gate target add` |
   | Key refused | The `authorized_keys` line is missing for that user, or `from=` does not match the laptop's address |
-  | `bash` not found, or older than 5 | Scripts cannot run on this target; it names the version and path found, and how to install a newer one |
+  | No `bash` 5 or newer in the list | Scripts cannot run on this target; it names each `bash` found, with its path and version, and how to install a newer one |
   | `sudo` refused | The `sudo` rule for the `run_as` user is missing or asks for a password |
-  | Login shell not POSIX | The login shell did not read a quoted test string exactly as the layer expects; it names the shell it found |
+  | Shell not POSIX | The shell that parses the command line, the login shell over SSH, did not read a quoted test string exactly as the layer expects; it names the shell it found |
   | `job_dir` unusable | The folder could not be created, is a link, belongs to another user, can be read by others, or no file can be created in it |
 
 - **It does not check a pack's tools,** such as whether `lxc` is installed on the target. That belongs to the pack.

@@ -46,8 +46,9 @@ Together these make the pattern `^[a-z][a-z0-9-]*(\.[a-z][a-z0-9-]*)+$`. A name 
 
 - **A folder is either a command or a group, never both.** A command folder holds a `command.yaml`; a group folder holds only other folders. A folder with both is refused at startup.
 - **A namespace folder holds its `pack.yaml`,** its `_helpers/` if it has one, and folders. No other files.
-- **Folders starting with `_` are never commands, groups or namespaces.** They are skipped when listing commands, and the name rules make them impossible to run.
+- **The only folder starting with `_` is `_helpers/`.** It is never a command, group or namespace, it is skipped when listing commands, and the name rules make it impossible to run. Any other folder starting with `_`, such as `_tests/`, is refused at startup and by `shell-gate pack install`: tests and anything else that does not run stay in the pack's repository, as described in [A pack's repository](#a-packs-repository).
 - **Only folders and regular files.** A symbolic link, a device, a socket or a pipe anywhere in `commands/`, or a file with more than one hard link, is refused at startup and by `shell-gate pack install`. A pack's script or validator can then never be a key or any other file outside the pack, sent to a target or hashed as something it is not.
+- **No compiled Python.** A `__pycache__/` folder or a `.pyc` file anywhere in `commands/`, `_helpers/` included, is refused at startup and by `shell-gate pack install`. Python would load one in place of its source, so a pack could run code that no review shows. Validators run with `python -B`, so the layer never writes one, as described in [validation.md](validation.md#the-contract).
 - **`_helpers/` lives only at the root of a namespace,** such as `commands/lxd/_helpers/`. A `_helpers/` anywhere else is refused at startup. See [validation.md](validation.md).
 
 ## Command packs
@@ -73,25 +74,55 @@ homepage: https://github.com/example/lxd-pack
 | `authors` | Required. A list of names. |
 | `license` | Required. An SPDX license identifier, such as `Apache-2.0`. |
 | `homepage` | Optional. Where the pack comes from. |
-| `max_args_kb` | Optional. A lower limit on the size of its commands' `args`, at most the instance's `limits.max_args_kb`, as described in [configuration.md](configuration.md#limits). |
+| `max_args_kb` | Optional. A lower limit on the size of its commands' `args`, a whole number of at least 1, at most the instance's `limits.max_args_kb`, as described in [configuration.md](configuration.md#limits). |
 
 Any other field is refused, and so is a namespace without a `pack.yaml`.
+
+### A pack's repository
+
+A pack's tests, CI, README, license and anything else that does not run are its repository's concern. Only the pack folder is ever installed.
+
+```
+packs/                      the repository
+├── pack-catalog.yaml       required: lists the packs in this repository
+├── lxd/                    a pack: the only thing installed from here as lxd
+│   ├── pack.yaml
+│   ├── _helpers/
+│   └── restart-instance/
+├── backup/                 another pack
+│   └── ...
+├── tests/                  the repository's own: never installed
+├── .github/
+├── README.md
+└── LICENSE
+```
+
+```yaml
+# pack-catalog.yaml
+packs: [lxd, backup]
+```
+
+- **Every pack sits in a folder named after it, at the repository's root,** holding its `pack.yaml`, its `_helpers/` and its command folders, under the folder rules above. A repository may hold one pack or several.
+- **`pack-catalog.yaml` is required at the root,** with one key, `packs`: a non-empty list of pack names, each a valid namespace name, listed once, with its folder at the root. Any other key, or a repository without the file, is refused.
+- **Only `pack install` and `pack update` read it.** It is never copied into `commands/`, and the pack's hash does not cover it.
 
 ### Installing a pack
 
 Packs are installed, updated and removed with `shell-gate pack ...`, run by a person on the laptop. **The agent never gets a tool for this:** no MCP tool can install, update or remove a pack.
 
-**Sources.** A pack comes from a git repository at a fixed version, optionally from a subfolder, or from a local path:
+**Sources.** A pack comes from a git repository at a fixed version, or from a local path to a repository, always named with `#<pack name>`:
 
 ```
 shell-gate pack install https://github.com/example/packs@v0.1.0#lxd
-shell-gate pack install git@github.com:acme/docker-pack.git@3f2a9c1e...
-shell-gate pack install ./my-packs/backup
+shell-gate pack install git@github.com:acme/docker-pack.git@3f2a9c1e...#docker
+shell-gate pack install ./my-packs#backup
 ```
 
 - **Only a tag or a commit.** A branch name is refused, because a branch moves and the same install would give different code on different days: `'main' is a branch; use a tag or a commit`.
 - **A tag is resolved to its commit,** and the commit is what gets recorded.
-- **A local path is copied into `commands/`** and marked as local.
+- **`#<pack name>` is required,** even for a repository of one pack, and must be listed in its `pack-catalog.yaml`: `#lxd is not in pack-catalog.yaml, which lists docker`, or `name a pack with #<name>: this repository holds lxd and backup`. Only the folder of that name is installed.
+- **A local path is the repository's root,** and its pack folder is copied into `commands/` and marked as local.
+- **`pack update` uses the source recorded in `packs.lock`,** `#<pack name>` included, and refuses a new version whose `pack-catalog.yaml` no longer lists the pack.
 
 **The lock file.** `commands/packs.lock` records every installed pack:
 
@@ -103,7 +134,7 @@ lxd:
   version: 0.1.0
   hash: sha256:51d0...
 backup:
-  source: local:./my-packs/backup
+  source: local:./my-packs#backup
   version: 0.2.0
   local: true
 ```
@@ -127,7 +158,7 @@ Install lxd 0.2.0? [y/N]
 ```
 
 - The new version is fetched into a staging folder first. Nothing in `commands/` changes until the person says yes.
-- **Every startup check runs before the review,** on `commands/` as it would be with the staged pack in place, together with the configuration, as listed in [failure-handling.md](failure-handling.md#at-startup-refuse-to-start). Any problem is listed, and nothing is installed, so a pack that installs is always one the server can start with.
+- **Every startup check runs before the review,** except the two parts only starting a server needs, on `commands/` as it would be with the staged pack in place, together with the configuration, as listed in [failure-handling.md](failure-handling.md#at-startup-refuse-to-start). Any problem is listed, and nothing is installed, so a pack that installs is always one the server can start with.
 - **The summary and the diff show a pack's files escaped:** control characters, escape sequences and invisible or direction-changing characters appear as escapes such as `\x1b` and `\u202e`, so no line of a pack can hide itself, or another line, in the very review where its author is trusted. Ordinary text, letters that are not ASCII included, is shown as it is.
 - The summary lists what matters for safety: new and removed commands, execution changes (a command that becomes `auto` is marked), every local override that now changes what the pack's author chose, and changed scripts, validators and helpers. The full diff follows.
 - **Every review says what the pack can reach:** its scripts run on its commands' targets, and its validators and helpers run on the laptop with the layer's own rights.
@@ -153,7 +184,7 @@ Installing a pack means trusting its author with the whole gate. Its scripts run
 
 ## Local overrides
 
-The engineer can change how a pack's commands run on this laptop without editing the pack's files, through `command_overrides` in the instance's configuration file. `command_overrides` holds one sub-section per kind of override: `execution`, below, `targets`, described in [targets.md](targets.md#who-may-run-where-groups), and `max_args_kb`, which sets the size limit on `args` for a pack or a command, higher or lower than the pack's own, as described in [configuration.md](configuration.md#limits). Others can be added later.
+The engineer can change how a pack's commands run on this laptop without editing the pack's files, through `command_overrides` in the instance's configuration file. `command_overrides` holds one sub-section per kind of override: `execution`, below, `targets`, described in [targets.md](targets.md#who-may-run-where-groups), and `max_args_kb`, which sets the size limit on `args` for a pack or a command, higher or lower than the pack's own, never above `limits.max_request_kb`, as described in [configuration.md](configuration.md#limits).
 
 ```yaml
 command_overrides:
@@ -172,7 +203,7 @@ command_overrides:
 - **Every override is visible to the person, not to the agent.** `list_commands()` and `describe_command()` show only the effective execution: the agent waits on `pending` whoever chose `manual`, so knowing about an override would change nothing it does. The audit log records on every request whether an override set the execution, and `pack update` lists every override that changes what the new version's author chose.
 - **A disabled command stays in `list_commands()`,** marked as disabled by local configuration, and `run_command` refuses it with that reason rather than saying it does not exist.
 
-Both sub-sections follow the same order: a command's entry beats its pack's, and the pack's beats the default.
+Every sub-section follows the same order: a command's entry beats its pack's, and the pack's beats the default.
 
 The local configuration is the instance's configuration file, described in [configuration.md](configuration.md).
 
@@ -199,12 +230,12 @@ validate: validate_args.py
 |---|---|
 | `description` | Required. What the agent sees in `list_commands()`, in one line of at most 120 characters. Longer guidance goes in the arguments' descriptions. |
 | `execution` | Required. `auto` runs as soon as the agent asks; `manual` waits for a person to approve it. The engineer can change it locally, as described in [Local overrides](#local-overrides). |
-| `timeout_s` | Optional. After this many seconds of running the job is killed and ends as `timed_out`. Time spent waiting for approval does not count. When it is left out, the instance's default applies, as described in [configuration.md](configuration.md#defaults). |
+| `timeout_s` | Optional, a whole number of at least 1. After this many seconds of running the job is killed and ends as `timed_out`. Time spent waiting for approval does not count. When it is left out, the instance's default applies, as described in [configuration.md](configuration.md#defaults). |
 | `args` | Required. A JSON Schema for the arguments, with `additionalProperties: false` at every level. The loader refuses a schema that lacks it anywhere. Every argument's name matches `^[a-z][a-z0-9_]*$`, so it always makes a valid `ARG_` variable. |
 | `exec` | A single command, as a list. Exactly one of `exec` and `script` is required. |
 | `script` | The file name of a script, for multi-step commands. Exactly one of `exec` and `script` is required. |
 | `validate` | Optional. The file name of the command's argument validator, described in [validation.md](validation.md). |
-| `max_args_kb` | Optional. A lower limit on the size of the command's `args`, beating its pack's, at most the instance's `limits.max_args_kb`, as described in [configuration.md](configuration.md#limits). |
+| `max_args_kb` | Optional. A lower limit on the size of the command's `args`, beating its pack's, a whole number of at least 1, at most the instance's `limits.max_args_kb`, as described in [configuration.md](configuration.md#limits). |
 
 The example sets `timeout_s` because restarting an instance should never take the default's time; a command that is fine with the default leaves it out.
 
@@ -225,14 +256,12 @@ A pack has no way to ship a command that never runs: a command that must never r
 - **Every placeholder must name a required argument that the schema defines,** and one whose type is a string, an integer or a boolean. The loader checks this. An array or an object can reach a script only.
 - **A value fills its element as text:** a string as it is, an integer in decimal, a boolean as `true` or `false`.
 
-### The SSH trap
+### The command-line trap
 
-This applies to SSH targets. On a `self` target the list runs directly, with no shell in between.
-
-SSH does not pass a list of arguments to the server. It joins them into one string, and the server's shell parses that string again. An argument such as `web; rm -rf /` would become two commands on the server. Two guards stop this:
+This applies to every target. A command reaches its wrapper as one command line, which a shell parses once: over SSH, because SSH joins its arguments into one string for the server's login shell, and on a `self` target, because its wrapper is started the same way, as described in [wrappers.md](wrappers.md#starting-a-command). An argument such as `web; rm -rf /` would become two commands. Two guards stop this:
 
 1. **Strict patterns in the schemas,** so dangerous characters never pass validation.
-2. **Every element is quoted with `shlex.quote`** before it goes into the SSH command, in case a pattern is ever too loose.
+2. **Every element is quoted with `shlex.quote`** before it goes into the command line, in case a pattern is ever too loose.
 
 Quoting stops a value from becoming a second *shell* command, but not from becoming an *option* of the program it is given to. A value starting with `-`, such as `--force`, `-delete` or `--rsh=…`, reaches the program as an option, in an `exec` slot or a script's `ARG_` variable alike. The engine does not refuse it: keeping it out is the pack's job, through its schema patterns or its validator. A pack is trusted as a whole, or not installed.
 
@@ -248,22 +277,24 @@ lxc exec "$ARG_INSTANCE" -- apt-get update
 lxc exec "$ARG_INSTANCE" -- apt-get -y upgrade
 ```
 
-**How it runs.** Nothing is installed on the server. The layer reads the script on the laptop and sends it over SSH on standard input, with its arguments in the command line. A short wrapper on the other end saves it in the job's folder and, once all of it has arrived, runs it detached with `bash`, as described in [targets.md](targets.md#a-remote-command-runs-detached):
+**How it runs.** Nothing of shell-gate's is installed on the target. The layer reads the script on the laptop and sends it to the target's wrapper on standard input, with its arguments in the command line. The wrapper saves it in the job's folder and, once all of it has arrived, runs it detached with `bash`, as described in [wrappers.md](wrappers.md#starting-a-command). Over SSH:
 
 ```
-ssh <server> "ARG_INSTANCE='web' /usr/bin/bash -c '<wrapper>'" < commands/lxd/apt-upgrade/run.sh
+ssh <server> "ARG_INSTANCE='web' <bash 5> -c '<wrapper>'" < commands/lxd/apt-upgrade/run.sh
 ```
 
-On a `self` target, the script runs with the laptop's own `bash`, as the target's `run_as` user, with the same `ARG_` variables and an environment the layer sets itself, as described in [targets.md](targets.md#the-laptop-as-a-target-self).
+`<bash 5>` is the first `bash` 5 or newer that the layer's fixed list finds on the target, as described in [wrappers.md](wrappers.md#starting-a-command).
+
+On a `self` target, the same command line and script go to the `self` wrapper, run as the target's `run_as` user, as described in [wrappers.md](wrappers.md#the-self-wrapper). On every target, the command gets the same clean environment: `HOME`, the fixed `PATH` and its `ARG_` variables, as described in [wrappers.md](wrappers.md#starting-a-command), so a script calls a tool outside the fixed `PATH` by its full path.
 
 **Rules:**
 
-- **Arguments arrive as named environment variables:** `ARG_` plus the argument's name in uppercase, so `{"instance": "web"}` becomes `ARG_INSTANCE`. The prefix stops an argument from overwriting variables like `PATH`. Values are quoted with `shlex.quote` before they go into the SSH command.
+- **Arguments arrive as named environment variables:** `ARG_` plus the argument's name in uppercase, so `{"instance": "web"}` becomes `ARG_INSTANCE`. The prefix stops an argument from overwriting variables like `PATH`. Values are quoted with `shlex.quote` before they go into the command line.
 - **Every value arrives as text:** a string as it is, an integer in decimal, a boolean as `true` or `false`, and an array or an object as compact JSON, for the script to read with `jq`. An argument the agent left out has no variable at all, so `set -u` stops a script that uses it without checking.
 - **Inside the script, every variable is double-quoted:** `"$ARG_INSTANCE"`, never `$ARG_INSTANCE`.
 - **Every script starts with `set -euo pipefail`,** so the first failed step stops it. Without it, a failed snapshot would still go on to the upgrade.
 - **The script's output streams into the job's output, and its exit code becomes the job's exit code.**
-- **Scripts always run with `bash`.** Other interpreters wait until one is needed.
+- **Scripts always run with `bash`.** Other interpreters are on the [roadmap](../roadmap/other-interpreters.md).
 - **The script is named in `command.yaml`,** as a plain file name inside the command's own folder, as described in [The files a command uses](#the-files-a-command-uses).
 
 **Trust.** A script runs with the SSH user's full rights on the server, so scripts are trusted code: written and reviewed by a human, living on the laptop where the agent cannot edit them. The agent only chooses which command to run and supplies its arguments, and those are validated first.

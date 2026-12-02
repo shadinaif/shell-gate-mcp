@@ -4,9 +4,9 @@
 
 | Machine | Role | Holds |
 |---|---|---|
-| **VM** | Runs the AI agent's MCP client, for example Claude Code. A virtual machine on the laptop, such as KVM on Linux or UTM on macOS. | Only the bearer token for the MCP server. No SSH keys. |
+| **VM** | Runs the AI agent's MCP client, such as Claude Code, Cursor or Codex CLI. A virtual machine on the laptop, such as KVM on Linux or UTM on macOS. | Only the bearer token for the MCP server. No SSH keys. |
 | **Laptop** | Runs the layer: the MCP server. A Linux or macOS machine. | The SSH keys, `commands/`, the job folders and the audit log. |
-| **Target servers** | The servers being managed, for example an LXD host and its instances. | Nothing is installed on them. A running job keeps its own files in the target user's home folder, as described in [targets.md](targets.md#a-remote-command-runs-detached). |
+| **Target servers** | The servers being managed, for example an LXD host and its instances. | Nothing of shell-gate's is installed on them; the wrapper travels with each job. A target needs only a dedicated user, a POSIX login shell, and `bash` 5 or newer, which a Mac gets from Homebrew. A running job keeps its own files in the target's `job_dir`, by default `~/.shell-gate/jobs/` in the target user's home folder, as described in [wrappers.md](wrappers.md#the-jobs-folder-job_dir). |
 
 ### Linux and macOS
 
@@ -91,6 +91,7 @@ TLS is a required choice, with no default: `tls: disabled`, or `tls: {cert: ...,
 `shell-gate serve` runs the server in the foreground, in a terminal. To keep it running, the docs give one short service file for each system. The layer never installs one itself.
 
 - **Always as the engineer's own user, never as root.** The keys, the configuration and the storage belong to that user, and startup refuses to run as root: `shell-gate must not run as root`.
+- **Restarting it never stops a laptop command.** The layer starts each `self` command in a systemd scope of its own, as described in [wrappers.md](wrappers.md#the-self-wrapper), so the unit below needs no setting for it.
 - **Started at login and restarted if it crashes,** nothing more. Limits, sandboxing and the like are the engineer's own choice.
 
 On Linux, a systemd user unit, `~/.config/systemd/user/shell-gate.service`, managed with `systemctl --user`:
