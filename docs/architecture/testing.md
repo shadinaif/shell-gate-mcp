@@ -20,12 +20,18 @@ A throwaway OpenSSH server in a container, with a `shellgate` user, a `restrict,
 
 - A changed host key is refused before anything runs, and so is a host key found only in the system's `/etc/ssh/ssh_known_hosts`.
 - A key used from the wrong address is refused.
+- With two instances on one laptop, every `shell-gate` command given `--config` works on that instance's files and server, and without it on the default one.
+- Startup waits for a `listen` address that is not on any interface yet, starts once it appears, and refuses, naming the address, when `address_wait_min` passes first; another broken check stops startup at once, without waiting.
+- With TLS on, startup refuses an expired certificate or one that does not name the listen address, and warns, then starts, when the certificate is older than `warn_after_days`; a `warn_after_days` of 0 or 366 is refused.
+- A jump host key with the line `jump init` prints forwards to a target but runs no command on the jump host, and one without `command="false"` makes `jump test` warn and carry on.
 - A dropped connection does not stop the command, and the layer follows the job again once it reconnects.
 - A server stopped and started again while a job runs follows the same job on from where it stopped.
 - A job runs, is followed and is cleaned up in a `job_dir` whose name contains a space.
 - A job whose target a reload removes, or whose `host` a restart changes, ends as `lost` with the matching reason once the layer needs a new channel, and a job followed over its open channel through such a reload ends as usual.
 - A command still running when its `timeout_s` passes, with the target out of the layer's reach, is stopped by the wrapper on the target.
+- A job that ended while the target was out of reach for longer than its `timeout_s` gets its real ending from one last look once the target is back, and one whose target never comes back ends as `timed_out` with `kill_confirmed: false`.
 - `cancel_job` and `timeout_s` really stop the command on the server, and `kill_confirmed` says so.
+- `shell-gate cancel` stops one job, and `cancel --all` every running and waiting job, the same way, each logged as the laptop user, while `shell-gate jobs` lists them with every token's jobs.
 - A script really arrives whole, and runs detached, and a connection that drops while it is sent never runs half of it.
 
 These run on Linux CI. The container is only test equipment, never a way of running the layer.
@@ -42,8 +48,9 @@ Real packs live in their own repositories, so the engine's tests bring their own
 - **Its commands are harmless,** such as `echo` and `true`. It is never installed anywhere and never published, so nobody mistakes it for a real pack.
 - **A set of packs is broken in exactly one way each,** one for every startup check, such as a `command.yaml` naming a missing validator, a schema without `additionalProperties: false`, or a helper without its `USED_BY` line. Each test asserts that startup refuses it with that check's exact message.
 - **One pack has several problems at once,** and its test asserts that startup reports every one of them, not only the first.
+- **A validator sees only its clean environment:** `HOME`, the fixed `PATH`, `PYTHONPATH`, `LAYER_COMMAND` and the variables its pack's `validator_env` names, even when the server's own environment holds others, and a named variable the server lacks is not set.
 - **A validated call leaves its pack unchanged:** after a validator imports a helper, no `__pycache__/` exists in the pack and its hash still matches `packs.lock`.
-- **A fixture repository holds two packs, tests and a README,** and installing from it checks `pack-catalog.yaml`: a missing file, an unknown key, a missing `#<pack name>`, a name not listed and a listed pack with no folder are each refused, and an install of a listed pack puts only its folder in `commands/`. A pack holding a `_tests/` folder is refused.
+- **A fixture repository holds two packs, tests and a README,** and installing from it checks `pack-catalog.yaml`: a missing file, an unknown key, a missing `#<pack name>`, a name not listed and a listed pack with no folder are each refused, and an install of a listed pack puts only its folder in `commands/`. A pack holding a `_tests/` folder is refused. A local install from `./` is recorded with its full path, and `pack update` run from another folder finds the same repository.
 
 ### A client that cuts answers or gives up
 

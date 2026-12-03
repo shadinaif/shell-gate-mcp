@@ -36,7 +36,7 @@ bearer_token_env_var = "SHELL_GATE_TOKEN"
 ```
 
 - **The server offers no OAuth discovery.** Some clients, such as Cursor and VS Code, try OAuth instead of the configured header when a server advertises it.
-- **Claude's custom connectors do not fit.** They connect from Anthropic's servers, which cannot reach the laptop's private address, and `allow_from` would refuse them anyway.
+- **Clients that connect from their vendor's servers do not fit,** such as an assistant's web or mobile app: those servers cannot reach the laptop's private address, and `allow_from` would refuse them anyway.
 - **Other clients,** such as Gemini CLI, are not listed: their documentation did not say.
 
 ### What is promised about clients
@@ -201,6 +201,26 @@ cancel_job(job_id="j-7f3a9c") →
 - **`cancel_job` answers in `wait_job`'s shape, with no lines,** once the job has ended or the layer has given up stopping it, within the 30 seconds a call may take. `kill_confirmed` says whether the command was seen to end, as described in [wrappers.md](wrappers.md#ending-and-stopping); a job withdrawn before approval never ran, so it has none.
 - **A job that had already ended is left as it was,** and `cancel_job` answers with its final state and `already_ended: true`, so the agent knows nothing was stopped.
 
+### Stopping a job from the laptop
+
+The person on the laptop can see and stop jobs without the agent, with two commands that talk to the running server through `control.sock`, under the same rules as `shell-gate approve` and `reject`, as described in [approvals.md](approvals.md#commands-on-the-laptop):
+
+```
+shell-gate jobs
+j-7f3a9c  running           lxd.apt-upgrade       lxd-host  4m ago  agent-vm  {"instance":"web"}
+j-21c0de  pending_approval  lxd.restart-instance  lxd-host  1m ago  agent-vm  {"instance":"db"}
+
+shell-gate cancel j-7f3a9c
+shell-gate cancel --all
+```
+
+- **`shell-gate jobs` lists every running and waiting job,** of every token, one line each: its id, state, command, target, how long ago it was requested, the token that asked, and its arguments, shown escaped as in `shell-gate pending`. It changes nothing.
+- **`shell-gate cancel <job id>` stops one job the way `cancel_job` does:** a running job gets `TERM` over a second channel, then `KILL` 10 seconds later, and ends as `cancelled` with `kill_confirmed`; a waiting one is withdrawn, its channel messages edited. It prints the job's final state once it has one.
+- **`shell-gate cancel --all` does that for every running and waiting job,** and prints each one's final state.
+- **The agent learns who stopped it:** its job ends as `cancelled`, with the reason `cancelled on the laptop`.
+- **Each cancel is logged as the laptop user,** like a decision from `shell-gate approve`.
+- **When the server is not running,** they say so and change nothing. Stopping the server never stops a job, as described in [Why jobs and not one call](#why-jobs-and-not-one-call), so a job is stopped by starting the server and cancelling it.
+
 ### Reading part of a long output
 
 A long output, such as a 20,000-line upgrade, should not cost the agent its context just to see how it ended or to find one error. The shape of the answer decides whether something is an argument or a tool of its own:
@@ -252,7 +272,6 @@ cursor: 18408, done: true, truncated: false}
 - **A line cut at 4 KB ends with `[cut: N bytes]`,** giving its full length.
 - **Every block ends with `[end: line N]`,** naming its last line, or `[end: no lines]` when it holds none. A client may cut a long answer on its way to the model without saying so, so a block without its end line was cut after it left the server. The agent then reads again from the last line number it saw, with a smaller `max_lines`. No output line can be mistaken for it, since every output line starts with its number.
 - **What the answer is comes before the block, and where to carry on comes after it.** The job id, the decision, the state, the exit code and `lines` come first, so a cut never loses them. `cursor`, `done` and `truncated` come last, so a cut takes them away too, rather than leaving a `cursor` that claims a full page the agent never received.
-- **Text that is not ASCII is sent as it is,** never escaped. Python's JSON writer escapes it by default, which makes a short Arabic phrase 63 characters instead of 13, so a test pins the setting.
 - **Why text and not an object per line:** on 100 lines of typical `apt` output, the numbered text is 9% larger than the bare lines, an array of strings 4%, and an object per line, such as `{"n": 18405, "stream": "stdout", "text": "..."}`, 60%. In tokens the gap is wider, because keys, quotes and braces each cost tokens of their own. The line numbers are worth their 9%: without them the agent counts, and gets it wrong. Claude Code's own file reader uses the same layout.
 
 ### How an answer is sent
@@ -265,7 +284,7 @@ Every answer is one MCP text block holding compact JSON, and nothing else:
 
 - **Sent once.** No tool returns `structuredContent` or declares an `outputSchema`. The spec asks a tool that returns `structuredContent` to send the same JSON as text too, so the answer would travel twice: some clients pass both copies to the model, doubling the cost; several bug reports against Claude Code say it passes only `structuredContent` and drops the text; and Cursor has been reported to drop a result that carries `structuredContent` alone. One text block reads the same in every client.
 - **Compact:** no indentation and no spaces between fields, which would add about half again without telling the agent anything. Only the JSON around the output is compact; the output lines keep their own spacing, as described in [How output lines are laid out](#how-output-lines-are-laid-out).
-- **Text that is not ASCII is written as it is,** never escaped.
+- **Text that is not ASCII is sent as it is,** never escaped. Python's JSON writer escapes it by default, which makes a short Arabic phrase 63 characters instead of 13, so a test pins the setting.
 - **The 32 KB limit counts this text,** exactly as it is sent.
 - **The agent learns each answer's fields from the tool descriptions,** as described in [Guidance for the agent](#guidance-for-the-agent), not from a schema.
 
@@ -336,7 +355,7 @@ The model sees a tool's result only when the call returns. A long command in a s
 
 Jobs belong to the layer, not to the MCP connection. A job keeps running if the agent's connection drops, and the agent finds it again with `list_jobs`. It stops only when it ends, when `cancel_job` stops it, or when it reaches its `timeout_s`.
 
-When the server stops, by a restart, a crash or a logout, its channels to its jobs go with it, but every command runs on, detached, on an SSH target or on the laptop alike, as described in [wrappers.md](wrappers.md#surviving-the-layer). At the next start, before it accepts a request:
+When the server stops, by a restart, a crash or a logout, its channels to its jobs go with it, but every command runs on, detached, on an SSH target or on the laptop alike, as described in [wrappers.md](wrappers.md#surviving-the-layer). The one exception is a laptop command at a logout or a reboot of the laptop, which may end it, as described in [wrappers.md](wrappers.md#the-self-wrapper). At the next start, before it accepts a request:
 
 - **Every job still running is followed again,** on any target. The layer opens a new channel to it and reads on from where it stopped, under the same rules as after a broken channel, so the agent's `wait_job` simply carries on.
 - **Every job still waiting for approval ends as `cancelled`,** with the reason `the server restarted`. Every channel's message about it is edited and its buttons stop working, so an approval never carries over a restart, when the configuration or the packs may have changed. The agent asks again, which makes a new job.
@@ -351,10 +370,10 @@ When the server stops, by a restart, a crash or a logout, its channels to its jo
 | `expired` | Nobody approved or rejected it in time, so it never ran |
 | `running` | Running on its target |
 | `succeeded` | Finished with exit code 0 |
-| `failed` | Finished with a non-zero exit code, or without one |
-| `cancelled` | Stopped by `cancel_job`, withdrawn by it before approval, changed while it waited for approval, or still waiting when the server stopped |
+| `failed` | Ended with a non-zero exit code, or could not start, such as when its target could not be reached, with the reason and no exit code |
+| `cancelled` | Stopped by `cancel_job` or `shell-gate cancel`, withdrawn by either before approval, changed while it waited for approval, or still waiting when the server stopped |
 | `timed_out` | Killed after reaching the command's `timeout_s` |
-| `lost` | The layer could not learn how the job ended: the command ended without leaving an exit code, ended by something else such as the out-of-memory killer or a reboot, or its target was removed or changed while it ran, as described in [wrappers.md](wrappers.md#surviving-the-layer). |
+| `lost` | The job started, but the layer could not learn how it ended: the command left no exit code, ended by something else such as the out-of-memory killer or a reboot, or its target was removed or changed while it ran, as described in [wrappers.md](wrappers.md#surviving-the-layer). |
 
 A job that was stopped while it ran, `cancelled` or `timed_out`, also says in `kill_confirmed` whether the layer saw the command end, as described in [wrappers.md](wrappers.md#ending-and-stopping).
 

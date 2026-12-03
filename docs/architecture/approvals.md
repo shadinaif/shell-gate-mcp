@@ -11,7 +11,7 @@ A command with `execution: manual` never runs on the agent's word alone. `run_co
 
 ## Commands on the laptop
 
-These always exist, whichever channels are turned on:
+These always exist, whichever channels are turned on, and so do `shell-gate jobs` and `shell-gate cancel`, which follow the same rules, as described in [mcp-interface.md](mcp-interface.md#stopping-a-job-from-the-laptop):
 
 ```
 shell-gate pending              # the jobs waiting for a decision

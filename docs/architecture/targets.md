@@ -118,14 +118,15 @@ A target that is reached through another machine names it in `jump`, one of the 
 - **A jump host is defined in `jump_hosts`,** apart from the targets, with its own `host`, `port` and `user`. Its name follows the same rules as a target's.
 - **A jump host is never a target.** It cannot be put in a group, never runs a command, and never appears in any answer to the agent, so the agent never learns how a target is reached.
 - **The layer builds the jump connection itself,** with the jump host's own key, `keys/jump-<jump host>_ed25519`, its own pinned host key in the instance's `known_hosts`, `-F none` and every option above.
-- **A jump host has commands of its own,** so nothing about it reads as a target: `shell-gate jump init <name>` creates its key and prints the line to add on it, `shell-gate jump add <name>` confirms its host key, and `shell-gate jump test <name>` checks the connection. `shell-gate target test` for a target behind a jump host goes through it, and so tests both. `shell-gate jump rotate-key <name>` replaces a jump host's key, switching over only once the new key works, as `target rotate-key` does.
-- **The jump host's key may forward, and nothing more.** `restrict` also turns off the forwarding a jump needs, so `jump init` prints a line that turns it back on, still accepted only from the laptop's address:
+- **A jump host has commands of its own,** so nothing about it reads as a target: `shell-gate jump init <name>` creates its key and prints the line to add on it, `shell-gate jump add <name>` confirms its host key, and `shell-gate jump test <name>` checks the connection and what the key allows, as described below. `shell-gate target test` for a target behind a jump host goes through it, and so tests both. `shell-gate jump rotate-key <name>` replaces a jump host's key, switching over only once the new key works, as `target rotate-key` does.
+- **The line `jump init` prints lets the key forward, and nothing more.** `restrict` also turns off the forwarding a jump needs, so the line turns it back on, and `command="false"` makes every session on the key run `false` and exit, so the key opens no shell and runs no command. A jump is a forwarded connection, not a session, so it still works. The key is still accepted only from the laptop's address:
 
   ```
-  restrict,port-forwarding,from="192.168.1.10" ssh-ed25519 AAAA... shell-gate-mcp bastion
+  restrict,port-forwarding,command="false",from="192.168.1.10" ssh-ed25519 AAAA... shell-gate-mcp bastion
   ```
 
-  Forwarding is not limited to the targets behind the jump host, so adding a target, or moving one, needs no change on the jump host. Only a copy of the key could use it for anything else, a risk accepted for every key, as described in [A dedicated key for each target](#a-dedicated-key-for-each-target).
+  These options sit in the jump user's `authorized_keys` on the jump host, which enforces them; the laptop's `ssh` command is the same either way. Forwarding is not limited to the targets behind the jump host, so adding a target, or moving one, needs no change on the jump host. Only a copy of the key could use it for anything else, a risk accepted for every key, as described in [A dedicated key for each target](#a-dedicated-key-for-each-target).
+- **A broader line is allowed, with a warning.** The engineer may give the jump key more, such as a line without `command="false"`. `jump test` and startup try to run `true` on the jump host with the key, and when it runs, they warn on the console and in the audit log and carry on: `the key for jump host bastion can run commands there; a copy of it could too. The line jump init prints allows forwarding only.` The check sees whether commands run, not whether `from=` is there, since it always connects from the laptop's address.
 
 ### The server's host key is pinned
 
@@ -147,7 +148,12 @@ Every command runs through the SSH wrapper, which meets the interface every prot
   restrict,from="192.168.1.10" ssh-ed25519 AAAA... shell-gate-mcp lxd-host
   ```
 
-  `restrict` turns off forwarding, a terminal and `~/.ssh/rc`. `from=` accepts the key only from the laptop's address, so a stolen key is useless anywhere else.
+  `restrict` turns off forwarding, a terminal and `~/.ssh/rc`. `from=` accepts the key only from the address the server sees the laptop's connection come from, so a copy of the key is useless from anywhere else.
+
+- **`from=` holds the address the server sees,** which is not always the laptop's own:
+  - **On the same network,** it is the laptop's address there, such as `192.168.1.10`, which a router's DHCP may change unless the laptop gets a fixed one.
+  - **Behind NAT,** such as a home or office router reaching a server on the internet, it is the router's public address, which every machine behind that router shares, so `from=` cannot tell the laptop from them.
+  - **A laptop that reaches the server from more than one network,** such as home and office, lists each address, comma-separated, since `from=` takes a list, and is refused from any other: every job for that target fails, with the key refused, until the line is changed.
 
 ### When the user needs broad rights
 
@@ -213,7 +219,7 @@ shell-gate target test lxd-host     # checks the target end to end
   |---|---|
   | No connection | The target cannot be reached at that address and port |
   | Host key does not match | The server's key changed; confirm it with `shell-gate target add` |
-  | Key refused | The `authorized_keys` line is missing for that user, or `from=` does not match the laptop's address |
+  | Key refused | The `authorized_keys` line is missing for that user, or `from=` does not match the address the server sees, such as after the laptop moved to another network |
   | No `bash` 5 or newer in the list | Scripts cannot run on this target; it names each `bash` found, with its path and version, and how to install a newer one |
   | `sudo` refused | The `sudo` rule for the `run_as` user is missing or asks for a password |
   | Shell not POSIX | The shell that parses the command line, the login shell over SSH, did not read a quoted test string exactly as the layer expects; it names the shell it found |

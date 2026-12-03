@@ -53,7 +53,7 @@ Together these make the pattern `^[a-z][a-z0-9-]*(\.[a-z][a-z0-9-]*)+$`. A name 
 
 ## Command packs
 
-Every namespace is a command pack: a self-contained folder that can be shared and installed as a whole. Copying `commands/lxd/` to another laptop brings every `lxd.*` command, its scripts, validators and helpers.
+Every namespace is a command pack: a self-contained folder that can be shared and installed as a whole. Copying `commands/lxd/` to another laptop brings every `lxd.*` command, its scripts, validators and helpers. The pack is recognized there only once `packs.lock` has its entry, as described in [Installing a pack](#installing-a-pack); until then its commands are refused.
 
 ### `pack.yaml`
 
@@ -75,6 +75,7 @@ homepage: https://github.com/example/lxd-pack
 | `license` | Required. An SPDX license identifier, such as `Apache-2.0`. |
 | `homepage` | Optional. Where the pack comes from. |
 | `max_args_kb` | Optional. A lower limit on the size of its commands' `args`, a whole number of at least 1, at most the instance's `limits.max_args_kb`, as described in [configuration.md](configuration.md#limits). |
+| `validator_env` | Optional. The names of the variables from the server's own environment that this pack's validators get, such as `[LXD_PROTECTED]`, as described in [validation.md](validation.md#what-a-validator-gets). Each name matches `^[A-Z][A-Z0-9_]*$` and is listed once; `HOME`, `PATH`, `LAYER_COMMAND` and any name starting with `PYTHON` are refused, since the layer sets those itself. Only names are listed, never values. |
 
 Any other field is refused, and so is a namespace without a `pack.yaml`.
 
@@ -121,7 +122,7 @@ shell-gate pack install ./my-packs#backup
 - **Only a tag or a commit.** A branch name is refused, because a branch moves and the same install would give different code on different days: `'main' is a branch; use a tag or a commit`.
 - **A tag is resolved to its commit,** and the commit is what gets recorded.
 - **`#<pack name>` is required,** even for a repository of one pack, and must be listed in its `pack-catalog.yaml`: `#lxd is not in pack-catalog.yaml, which lists docker`, or `name a pack with #<name>: this repository holds lxd and backup`. Only the folder of that name is installed.
-- **A local path is the repository's root,** and its pack folder is copied into `commands/` and marked as local.
+- **A local path is the repository's root,** and its pack folder is copied into `commands/` and marked as local. A relative path, such as `./my-packs`, is turned into the full path before it is recorded, such as `/home/you/my-packs`, so `pack update` finds the same repository from any folder.
 - **`pack update` uses the source recorded in `packs.lock`,** `#<pack name>` included, and refuses a new version whose `pack-catalog.yaml` no longer lists the pack.
 
 **The lock file.** `commands/packs.lock` records every installed pack:
@@ -134,7 +135,7 @@ lxd:
   version: 0.1.0
   hash: sha256:51d0...
 backup:
-  source: local:./my-packs#backup
+  source: local:/home/you/my-packs#backup
   version: 0.2.0
   local: true
 ```
@@ -153,6 +154,7 @@ lxd 0.1.0 -> 0.2.0
   ~ overridden     lxd.snapshots.create    pack: auto -> manual, your override keeps auto
   ~ script changed lxd.apt-upgrade/run.sh
   ~ validator      lxd.restart-instance/validate_args.py
+  + validator_env  LXD_PROTECTED                     (!)
 Show full diff? [Y/n]
 Install lxd 0.2.0? [y/N]
 ```
@@ -161,7 +163,7 @@ Install lxd 0.2.0? [y/N]
 - **Every startup check runs before the review,** except the two parts only starting a server needs, on `commands/` as it would be with the staged pack in place, together with the configuration, as listed in [failure-handling.md](failure-handling.md#at-startup-refuse-to-start). Any problem is listed, and nothing is installed, so a pack that installs is always one the server can start with.
 - **The summary and the diff show a pack's files escaped:** control characters, escape sequences and invisible or direction-changing characters appear as escapes such as `\x1b` and `\u202e`, so no line of a pack can hide itself, or another line, in the very review where its author is trusted. Ordinary text, letters that are not ASCII included, is shown as it is.
 - The summary lists what matters for safety: new and removed commands, execution changes (a command that becomes `auto` is marked), every local override that now changes what the pack's author chose, and changed scripts, validators and helpers. The full diff follows.
-- **Every review says what the pack can reach:** its scripts run on its commands' targets, and its validators and helpers run on the laptop with the layer's own rights.
+- **Every review says what the pack can reach:** its scripts run on its commands' targets, and its validators and helpers run on the laptop with the layer's own rights, with every variable its `validator_env` asks for from the server's environment. An update marks a variable it adds to `validator_env`, as it marks a command that becomes `auto`.
 - **A first install is reviewed too.** It has no earlier version to compare with, so it lists every command with its execution, marking the `auto` ones because they run without a human, and every file can be shown in full before the yes.
 - On a yes, the staged folder replaces the old one in a single step, and the lock file is updated. A running server never sees half a pack.
 
