@@ -10,7 +10,7 @@ In unit tests, a fake runner takes the real one's place and records exactly what
 
 - Every element is quoted, so `web; rm -rf /` arrives as one harmless argument.
 - `-F none`, `IdentitiesOnly=yes`, `GlobalKnownHostsFile=/dev/null` and `PermitLocalCommand=no` are always there, and a target with a `jump` reaches its jump host with the jump host's own key and the same options.
-- A script arrives with its `ARG_` variables and nothing else, and on a `self` target with only those, `HOME` and the fixed `PATH`, through `env -i`.
+- A command line holds its `ARG_` variables and nothing else, and on a `self` target the same command line goes through `sudo -n -u <run_as> env -i` with only `HOME` and the fixed `PATH`.
 
 They are fast, need no network, and run on Linux and macOS alike.
 
@@ -23,11 +23,16 @@ A throwaway OpenSSH server in a container, with a `shellgate` user, a `restrict,
 - A dropped connection does not stop the command, and the layer follows the job again once it reconnects.
 - A server stopped and started again while a job runs follows the same job on from where it stopped.
 - A job runs, is followed and is cleaned up in a `job_dir` whose name contains a space.
+- A job whose target a reload removes, or whose `host` a restart changes, ends as `lost` with the matching reason once the layer needs a new channel, and a job followed over its open channel through such a reload ends as usual.
 - A command still running when its `timeout_s` passes, with the target out of the layer's reach, is stopped by the wrapper on the target.
 - `cancel_job` and `timeout_s` really stop the command on the server, and `kill_confirmed` says so.
 - A script really arrives whole, and runs detached, and a connection that drops while it is sent never runs half of it.
 
 These run on Linux CI. The container is only test equipment, never a way of running the layer.
+
+### The wrapper interface, on every protocol
+
+Every protocol's wrapper must give the same results, as described in [wrappers.md](wrappers.md), so the integration tests above that prove the interface, from a script arriving whole to a restart, a timer and `kill_confirmed`, run against each wrapper: the SSH wrapper through the container, and the `self` wrapper as a separate `run_as` user on the CI machine. They also run on a GitHub macOS runner, so macOS's `ps`, `kill` and Homebrew's `bash` are tested on every change: the `self` wrapper as a separate `run_as` user, and the SSH wrapper against the runner itself, through macOS's own `sshd` started on a spare port for the run, so its `zsh` login shell parses the command line as a Mac's does. There, a `self` job must also survive a restart of the server's systemd user service, with `run_as` as the layer's own user and as another one, and a `self` command started while the server runs in a terminal must have no terminal of its own. On every protocol, a command must see only `HOME`, the fixed `PATH` and its `ARG_` variables, even when the target user's startup files set others. A protocol added later joins the same tests, and fails them if it misses any part of the interface.
 
 ## The test packs
 
@@ -37,10 +42,13 @@ Real packs live in their own repositories, so the engine's tests bring their own
 - **Its commands are harmless,** such as `echo` and `true`. It is never installed anywhere and never published, so nobody mistakes it for a real pack.
 - **A set of packs is broken in exactly one way each,** one for every startup check, such as a `command.yaml` naming a missing validator, a schema without `additionalProperties: false`, or a helper without its `USED_BY` line. Each test asserts that startup refuses it with that check's exact message.
 - **One pack has several problems at once,** and its test asserts that startup reports every one of them, not only the first.
+- **A validated call leaves its pack unchanged:** after a validator imports a helper, no `__pycache__/` exists in the pack and its hash still matches `packs.lock`.
+- **A fixture repository holds two packs, tests and a README,** and installing from it checks `pack-catalog.yaml`: a missing file, an unknown key, a missing `#<pack name>`, a name not listed and a listed pack with no folder are each refused, and an install of a listed pack puts only its folder in `commands/`. A pack holding a `_tests/` folder is refused.
 
 ### A client that cuts answers or gives up
 
 - **A unit test checks that every block of output lines ends with its `[end: line N]`,** and that `cursor`, `done` and `truncated` come after the block in every answer.
+- **A unit test pages `search_output` through an output with more matches than `max_matches`,** and checks that following its `cursor` returns every match once and in order, and that the last page's `cursor` is the line after the output's last line. A search slowed on purpose past its 25 seconds answers with `truncated: true` and a `cursor` from which a second search finds the rest.
 - **The scripted end-to-end client also cuts answers on purpose,** at fewer characters than the server sends, as a client with a lower limit would. It checks that each cut answer has lost its end line and its `cursor`, so nothing in it claims a full page.
 - **It also drops the connection on purpose** right after sending a `run_command`, once for a job that ends within seconds and once for one that does not, and checks that `list_jobs(statuses=["succeeded", "running", "pending_approval"])` shows the job both times, which is what an agent is told to check before retrying.
 
@@ -56,11 +64,15 @@ Real packs live in their own repositories, so the engine's tests bring their own
 |---|---|---|
 | Every change | Unit tests | CI, on Linux and macOS |
 | Every change | Integration tests against the OpenSSH container | CI, on Linux |
-| Before each release | An end-to-end check driven by a scripted MCP client | On Linux and on a real Mac, each with a VM |
+| Every change | The wrapper-interface tests, for `self` and for the Mac over SSH | CI, on a GitHub macOS runner |
+| Before each release | An end-to-end check driven by a scripted MCP client | On Linux with a VM, and on a GitHub macOS runner |
 
 ### The end-to-end check
 
 A scripted MCP client, with no AI in it, runs from the VM against a real server: it connects with a token, lists the packs and a pack's commands, describes commands, runs a command that ends within `wait_s` and one that does not, has one approved with `shell-gate approve` and one rejected, meets a denial, and uses both an SSH target and a `self` target. It passes or fails the same way every time, so it is the release gate.
+
+- **On Linux,** the client runs in a VM and reaches the server over the network, as an agent's VM does.
+- **On macOS,** it runs on a GitHub macOS runner, started by hand or by a release tag, since no Mac of the project's own is assumed. A hosted runner cannot host a VM, so the client runs on the runner itself and reaches the server at `127.0.0.1`. Its SSH target is the runner itself, through macOS's own `sshd` started for the run, and its `self` target is a separate `run_as` user.
 
 ### No agent behaviour is tested
 

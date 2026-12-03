@@ -3,7 +3,7 @@
 ## Python
 
 - **Python 3.12 or newer.** It is the system Python on Ubuntu 24.04 LTS, and it gets security fixes until October 2028.
-- **The tests run on the lowest supported version and the newest,** so a feature from a newer Python cannot slip in unnoticed.
+- **The tests run on the lowest supported version and the newest,** so a feature from a newer Python cannot slip in unnoticed. The newest is named by its version in `tox.ini`, such as `py315`, and `tox-uv` fetches it when it is missing, so it is the same Python on every laptop and in CI. When a new Python is released, each October, the name moves up in a change of its own.
 
 ## Installing
 
@@ -44,7 +44,7 @@ Development uses `uv`, the same tool the engineer installs with.
 
 ```ini
 [tox]
-envlist = py312, py3-newest, quality
+envlist = py312, py315, quality
 
 [testenv]
 dependency_groups = test

@@ -13,6 +13,7 @@ These docs are the single record of every decision and rule. Nothing about the d
 | [topology.md](topology.md) | The three machines, how a request travels, where code lives and where it runs |
 | [mcp-interface.md](mcp-interface.md) | The MCP tools the agent sees, their arguments, jobs and output |
 | [targets.md](targets.md) | Where commands run: SSH servers and the laptop, target groups, keys and host keys |
+| [wrappers.md](wrappers.md) | How a command runs on its target: the wrapper interface every protocol meets, and the SSH and `self` wrappers |
 | [commands.md](commands.md) | How a command is defined on disk: `command.yaml`, `exec`, scripts |
 | [validation.md](validation.md) | The checks every request passes, argument validators, shared helpers and their usage lists |
 | [configuration.md](configuration.md) | The instance's own configuration file: where it lives and what it holds |
@@ -39,3 +40,5 @@ These rules hold for every setup but two, each of which the engineer chooses kno
 ## How to read these docs
 
 What is written in the documents above is decided. Anything proposed but not yet decided is marked **(open)** where it comes up. Work set aside for after the first release is in [docs/roadmap/](../roadmap/README.md), and nothing there is decided.
+
+The records of past reviews of these docs are in the [archive](../archive/README.md). They are history, not decisions: never a source for the design, and where one disagrees with the documents above, the documents hold.

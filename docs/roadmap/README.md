@@ -15,3 +15,5 @@ Nothing here is decided. An entry records an idea so it is not lost; the decided
 | [Alerts](alerts.md) | Telling a person when the events `shell-gate log --summary` counts happen, instead of waiting for them to look |
 | [Token expiry](token-expiry.md) | Client tokens that stop working on their own after a set time |
 | [Sharing jobs between tokens](sharing-jobs.md) | Letting a job started with one client token be followed or managed with another |
+| [Pack dependencies](pack-dependencies.md) | Python packages beyond the standard library for a pack's validators and helpers, installed with the pack |
+| [Scripts in other interpreters](other-interpreters.md) | Running a command's script with an interpreter other than `bash`, such as Python |

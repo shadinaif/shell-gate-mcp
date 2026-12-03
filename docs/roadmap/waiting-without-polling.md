@@ -10,7 +10,7 @@
 - **In the background,** where the client wakes the agent when it exits: one turn per job. **In the foreground,** with `--max-s N` to stop before the shell tool's own time limit and print the running status, so a 15-minute job costs about 4 turns in any client with a shell.
 - **The agent reads the printed answer, never the exit code,** and checks the job itself with `wait_job(timeout_s=0, tail=0)` when it wakes, so a waiter that was killed never looks like a finished job. Claude Code has reported a background command's exit code wrongly.
 - **It always ends:** when the job ends, which `timeout_s` and approval expiry bound; at once, loudly, when the token is refused, the job id is unknown or the server's major version differs; and after 60 seconds of retrying a dropped connection, with a line on stderr for each try.
-- **It reads `SHELL_GATE_URL` and `SHELL_GATE_TOKEN`,** with a token of its own, such as `claude-code-vm-waiter`, so the audit log shows its calls apart from the agent's. A token limited to `wait_job` would suit it. A job belongs to the token that started it, so the waiter needs [sharing jobs between tokens](sharing-jobs.md) first.
+- **It reads `SHELL_GATE_URL` and `SHELL_GATE_TOKEN`,** with a token of its own, such as `agent-vm-waiter`, so the audit log shows its calls apart from the agent's. A token limited to `wait_job` would suit it. A job belongs to the token that started it, so the waiter needs [sharing jobs between tokens](sharing-jobs.md) first.
 - **Clients without a shell,** such as a chat app, keep using `wait_job`. A client could also hand the polling to a small subagent with little context, whose report the main agent checks with `wait_job(timeout_s=0, tail=0)`.
 
 **Client support found, as of 2026-11-16:**
