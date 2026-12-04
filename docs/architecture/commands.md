@@ -2,7 +2,7 @@
 
 A command is a folder in `commands/`, which sits next to the configuration file in use, `~/.config/shell-gate/commands/` by default, as described in [configuration.md](configuration.md#written-by-hand-only). The server's code never lists commands: it reads them from disk, so a new or changed command needs no code change and no restart. Commands arrive in packs, installed and updated with `shell-gate pack`, as described in [Installing a pack](#installing-a-pack); only a local pack is edited in place, and an edit to it is checked when its command is next called, and in full at the next start.
 
-A command can run anything the user it runs as can run on its target: a server reached over SSH, or the laptop itself, as described in [targets.md](targets.md). The examples here use `lxc` only as examples: real command packs live in their own repositories, not in this one.
+A command can run anything the user it runs as can run on its target: a server reached over SSH, or the gate machine itself, as described in [targets.md](targets.md). The examples here use `lxc` only as examples: real command packs live in their own repositories, not in this one.
 
 ## Names and layout
 
@@ -53,7 +53,7 @@ Together these make the pattern `^[a-z][a-z0-9-]*(\.[a-z][a-z0-9-]*)+$`. A name 
 
 ## Command packs
 
-Every namespace is a command pack: a self-contained folder that can be shared and installed as a whole. Copying `commands/lxd/` to another laptop brings every `lxd.*` command, its scripts, validators and helpers. The pack is recognized there only once `packs.lock` has its entry, as described in [Installing a pack](#installing-a-pack); until then its commands are refused.
+Every namespace is a command pack: a self-contained folder that can be shared and installed as a whole. Copying `commands/lxd/` to another gate machine brings every `lxd.*` command, its scripts, validators and helpers. The pack is recognized there only once `packs.lock` has its entry, as described in [Installing a pack](#installing-a-pack); until then its commands are refused.
 
 ### `pack.yaml`
 
@@ -109,7 +109,7 @@ packs: [lxd, backup]
 
 ### Installing a pack
 
-Packs are installed, updated and removed with `shell-gate pack ...`, run by a person on the laptop. **The agent never gets a tool for this:** no MCP tool can install, update or remove a pack.
+Packs are installed, updated and removed with `shell-gate pack ...`, run by a person on the gate machine. **The agent never gets a tool for this:** no MCP tool can install, update or remove a pack.
 
 **Sources.** A pack comes from a git repository at a fixed version, or from a local path to a repository, always named with `#<pack name>`:
 
@@ -163,7 +163,7 @@ Install lxd 0.2.0? [y/N]
 - **Every startup check runs before the review,** except the two parts only starting a server needs, on `commands/` as it would be with the staged pack in place, together with the configuration, as listed in [failure-handling.md](failure-handling.md#at-startup-refuse-to-start). Any problem is listed, and nothing is installed, so a pack that installs is always one the server can start with.
 - **The summary and the diff show a pack's files escaped:** control characters, escape sequences and invisible or direction-changing characters appear as escapes such as `\x1b` and `\u202e`, so no line of a pack can hide itself, or another line, in the very review where its author is trusted. Ordinary text, letters that are not ASCII included, is shown as it is.
 - The summary lists what matters for safety: new and removed commands, execution changes (a command that becomes `auto` is marked), every local override that now changes what the pack's author chose, and changed scripts, validators and helpers. The full diff follows.
-- **Every review says what the pack can reach:** its scripts run on its commands' targets, and its validators and helpers run on the laptop with the layer's own rights, with every variable its `validator_env` asks for from the server's environment. An update marks a variable it adds to `validator_env`, as it marks a command that becomes `auto`.
+- **Every review says what the pack can reach:** its scripts run on its commands' targets, and its validators and helpers run on the gate machine with the layer's own rights, with every variable its `validator_env` asks for from the server's environment. An update marks a variable it adds to `validator_env`, as it marks a command that becomes `auto`.
 - **A first install is reviewed too.** It has no earlier version to compare with, so it lists every command with its execution, marking the `auto` ones because they run without a human, and every file can be shown in full before the yes.
 - On a yes, the staged folder replaces the old one in a single step, and the lock file is updated. A running server never sees half a pack.
 
@@ -182,11 +182,11 @@ Install lxd 0.2.0? [y/N]
   ```
 - **`shell-gate pack list`** changes nothing. It shows each installed pack's name, version and source, with its tag or `local`, and whether its files still match the hash in `packs.lock`, so a hand edit shows up before the server refuses to start.
 
-Installing a pack means trusting its author with the whole gate. Its scripts run with the full rights of the user they run as, on every target its commands may use. Its validators and helpers run on the laptop as the layer's own user, so they can read every target's key, `config.yaml` with the channel tokens, and the job folders, and could change the audit log. The review step is where that trust is given, one version at a time, and it says so before every yes.
+Installing a pack means trusting its author with the whole gate. Its scripts run with the full rights of the user they run as, on every target its commands may use. Its validators and helpers run on the gate machine as the layer's own user, so they can read every target's key, `config.yaml` with the channel tokens, and the job folders, and could change the audit log. The review step is where that trust is given, one version at a time, and it says so before every yes.
 
 ## Local overrides
 
-The engineer can change how a pack's commands run on this laptop without editing the pack's files, through `command_overrides` in the instance's configuration file. `command_overrides` holds one sub-section per kind of override: `execution`, below, `targets`, described in [targets.md](targets.md#who-may-run-where-groups), and `max_args_kb`, which sets the size limit on `args` for a pack or a command, higher or lower than the pack's own, never above `limits.max_request_kb`, as described in [configuration.md](configuration.md#limits).
+The engineer can change how a pack's commands run on this gate machine without editing the pack's files, through `command_overrides` in the instance's configuration file. `command_overrides` holds one sub-section per kind of override: `execution`, below, `targets`, described in [targets.md](targets.md#who-may-run-where-groups), and `max_args_kb`, which sets the size limit on `args` for a pack or a command, higher or lower than the pack's own, never above `limits.max_request_kb`, as described in [configuration.md](configuration.md#limits).
 
 ```yaml
 command_overrides:
@@ -200,7 +200,7 @@ command_overrides:
 ```
 
 - **Three values:** `manual` waits for a person to approve it, `auto` runs as soon as the agent asks, and `disabled` never runs.
-- **An override replaces, in both directions.** A command's entry beats its pack's, and the pack's beats the `execution` in each `command.yaml`, the same order as in `targets`. The engineer can switch a `manual` command to `auto` as well as the other way round: it is their laptop, and the configuration file lives where the agent can never write.
+- **An override replaces, in both directions.** A command's entry beats its pack's, and the pack's beats the `execution` in each `command.yaml`, the same order as in `targets`. The engineer can switch a `manual` command to `auto` as well as the other way round: it is their gate machine, and the configuration file lives where the agent can never write.
 - **`disabled` exists only as an override.** A pack never ships a disabled command: a command that must never run simply does not exist.
 - **Every override is visible to the person, not to the agent.** `list_commands()` and `describe_command()` show only the effective execution: the agent waits on `pending` whoever chose `manual`, so knowing about an override would change nothing it does. The audit log records on every request whether an override set the execution, and `pack update` lists every override that changes what the new version's author chose.
 - **A disabled command stays in `list_commands()`,** marked as disabled by local configuration, and `run_command` refuses it with that reason rather than saying it does not exist.
@@ -279,7 +279,7 @@ lxc exec "$ARG_INSTANCE" -- apt-get update
 lxc exec "$ARG_INSTANCE" -- apt-get -y upgrade
 ```
 
-**How it runs.** Nothing of shell-gate's is installed on the target. The layer reads the script on the laptop and sends it to the target's wrapper on standard input, with its arguments in the command line. The wrapper saves it in the job's folder and, once all of it has arrived, runs it detached with `bash`, as described in [wrappers.md](wrappers.md#starting-a-command). Over SSH:
+**How it runs.** Nothing of shell-gate's is installed on the target. The layer reads the script on the gate machine and sends it to the target's wrapper on standard input, with its arguments in the command line. The wrapper saves it in the job's folder and, once all of it has arrived, runs it detached with `bash`, as described in [wrappers.md](wrappers.md#starting-a-command). Over SSH:
 
 ```
 ssh <server> "ARG_INSTANCE='web' <bash 5> -c '<wrapper>'" < commands/lxd/apt-upgrade/run.sh
@@ -299,7 +299,7 @@ On a `self` target, the same command line and script go to the `self` wrapper, r
 - **Scripts always run with `bash`.** Other interpreters are on the [roadmap](../roadmap/other-interpreters.md).
 - **The script is named in `command.yaml`,** as a plain file name inside the command's own folder, as described in [The files a command uses](#the-files-a-command-uses).
 
-**Trust.** A script runs with the SSH user's full rights on the server, so scripts are trusted code: written and reviewed by a human, living on the laptop where the agent cannot edit them. The agent only chooses which command to run and supplies its arguments, and those are validated first.
+**Trust.** A script runs with the SSH user's full rights on the server, so scripts are trusted code: written and reviewed by a human, living on the gate machine where the agent cannot edit them. The agent only chooses which command to run and supplies its arguments, and those are validated first.
 
 ## What a command prints
 

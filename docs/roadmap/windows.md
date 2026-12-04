@@ -1,6 +1,6 @@
 # Running on Windows
 
-**The idea:** run the layer on a Windows laptop, beside Linux and macOS.
+**The idea:** run the layer on a Windows machine, beside Linux and macOS.
 
 **Why it waits:** several of the layer's guarantees rest on Unix behaviour that Windows does not share, so they would have to be designed and tested again. File locations are the small part: a Windows port would choose its own, as [configuration.md](../architecture/configuration.md#same-paths-on-linux-and-macos) says.
 

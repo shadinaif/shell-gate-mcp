@@ -15,7 +15,7 @@ uv tool install 'shell-gate-mcp[telegram,slack]'   # with approval channels
 ```
 
 - **`uv` brings its own Python** when the system has no recent one, as on macOS, so nothing has to be installed first.
-- **The tool gets its own isolated environment,** so its libraries never clash with anything else on the laptop.
+- **The tool gets its own isolated environment,** so its libraries never clash with anything else on the gate machine.
 - **The command lands at `~/.local/bin/shell-gate`** on both systems, which is the path the service files use.
 - **`pipx install shell-gate-mcp` works the same way,** for anyone who already uses `pipx`.
 - **A plain `pip install` into the system Python is discouraged.** Ubuntu, Debian and Homebrew's Python refuse it as an externally managed environment; forcing past that, or using `sudo pip`, can break packages the system itself depends on, mix the layer's libraries with other tools' versions, and leave files owned by root. `pip` inside a virtual environment is fine.
@@ -26,7 +26,7 @@ The server is built on the official `mcp` Python SDK, using its low-level server
 
 - **The official SDK** is maintained with the protocol, so it follows each revision of the spec first, including the `instructions` the server sends when a client connects.
 - **The low-level server** lets the layer hand over its own JSON Schemas exactly, with `additionalProperties: false` at every level, rather than schemas generated from Python types.
-- **Streamable HTTP** is the protocol's current transport for a server reached over the network, as the VM reaches the laptop.
+- **Streamable HTTP** is the protocol's current transport for a server reached over the network, as the agent's machine reaches the gate machine.
 - **The SDK never decides who gets in.** `allow_from`, the `Origin` check, the token check and TLS run in front of it, before any request reaches its handlers.
 
 ## Dependencies

@@ -2,41 +2,41 @@
 
 ## One server
 
-The layer is a single MCP server. It has one process to start, stop and watch, one whitelist, one audit log and one set of client tokens, and all jobs live in one place, where each client's job tools find its own jobs. Splitting it into several servers would add no security, since they would all run on the same laptop with the same SSH keys.
+The layer is a single MCP server. It has one process to start, stop and watch, one whitelist, one audit log and one set of client tokens, and all jobs live in one place, where each client's job tools find its own jobs. Splitting it into several servers would add no security, since they would all run on the same gate machine with the same SSH keys.
 
 A second server makes sense only for a second environment with different stakes, such as production next to staging. Each would then have its own SSH keys, tokens, `commands/` and log.
 
-A client can connect when its address is in `allow_from`, normally the VM's, it speaks the Streamable HTTP transport, and it can send a fixed `Authorization` header. Every client is given the same two things: the URL, `http://<laptop address>:<port>/mcp`, or `https://` when TLS is on, and the header `Authorization: Bearer <token>`. Each client takes them its own way. The examples below follow each client's own documentation as of 2026-12-02 and are not tested by this project. Each keeps the token in the client's user-level settings, never in a file inside a project.
+A client can connect when its address is in `allow_from`, normally the agent's machine's, it speaks the Streamable HTTP transport, and it can send a fixed `Authorization` header. Every client is given the same two things: the URL, `http://<gate machine address>:<port>/mcp`, or `https://` when TLS is on, and the header `Authorization: Bearer <token>`. Each client takes them its own way. The examples below follow each client's own documentation as of 2026-12-02 and are not tested by this project. Each keeps the token in the client's user-level settings, never in a file inside a project.
 
 **Claude Code,** with a command:
 
 ```bash
-claude mcp add --scope user --transport http shell-gate http://<laptop address>:<port>/mcp --header "Authorization: Bearer <token>"
+claude mcp add --scope user --transport http shell-gate http://<gate machine address>:<port>/mcp --header "Authorization: Bearer <token>"
 ```
 
 **Cursor,** in `~/.cursor/mcp.json`, never the project's `.cursor/mcp.json`, with the token read from an environment variable:
 
 ```json
-{"mcpServers": {"shell-gate": {"url": "http://<laptop address>:<port>/mcp", "headers": {"Authorization": "Bearer ${env:SHELL_GATE_TOKEN}"}}}}
+{"mcpServers": {"shell-gate": {"url": "http://<gate machine address>:<port>/mcp", "headers": {"Authorization": "Bearer ${env:SHELL_GATE_TOKEN}"}}}}
 ```
 
 **VS Code,** in the user-level `mcp.json`, opened with **MCP: Open User Configuration**, with the token asked for once and stored by VS Code. Versions before 1.124 dropped fixed headers:
 
 ```json
 {"inputs": [{"type": "promptString", "id": "shell-gate-token", "description": "shell-gate token", "password": true}],
- "servers": {"shell-gate": {"type": "http", "url": "http://<laptop address>:<port>/mcp", "headers": {"Authorization": "Bearer ${input:shell-gate-token}"}}}}
+ "servers": {"shell-gate": {"type": "http", "url": "http://<gate machine address>:<port>/mcp", "headers": {"Authorization": "Bearer ${input:shell-gate-token}"}}}}
 ```
 
 **Codex CLI,** in `~/.codex/config.toml`, with the token in the environment variable it names:
 
 ```toml
 [mcp_servers.shell-gate]
-url = "http://<laptop address>:<port>/mcp"
+url = "http://<gate machine address>:<port>/mcp"
 bearer_token_env_var = "SHELL_GATE_TOKEN"
 ```
 
 - **The server offers no OAuth discovery.** Some clients, such as Cursor and VS Code, try OAuth instead of the configured header when a server advertises it.
-- **Clients that connect from their vendor's servers do not fit,** such as an assistant's web or mobile app: those servers cannot reach the laptop's private address, and `allow_from` would refuse them anyway.
+- **Clients that connect from their vendor's servers are not supported,** such as an assistant's web or mobile app. Such a client signs in with OAuth, or with a header its vendor must allow, not with the fixed token the layer gives each client. It connects from its vendor's network, which every customer of that vendor shares, so `allow_from` could not tell one customer from another. Every command, argument and output would also pass through the vendor's servers. Supporting them is on the [roadmap](../roadmap/hosted-clients.md).
 - **Other clients,** such as Gemini CLI, are not listed: their documentation did not say.
 
 ### What is promised about clients
@@ -56,13 +56,13 @@ shell-gate token list
 shell-gate token revoke agent-vm
 ```
 
-- **One named token per client,** such as the agent's client in the VM. The audit log records which client made each request, and revoking one token leaves the others working.
-- **256 random bits, shown once.** The laptop keeps only a hash of each token, in the instance's `tokens.yaml` described in [configuration.md](configuration.md), so a copy of that file holds no usable token. Tokens are compared in constant time.
+- **One named token per client,** such as the agent's client on its machine. The audit log records which client made each request, and revoking one token leaves the others working.
+- **256 random bits, shown once.** The gate machine keeps only a hash of each token, in the instance's `tokens.yaml` described in [configuration.md](configuration.md), so a copy of that file holds no usable token. Tokens are compared in constant time.
 - **Revoking refuses new requests only.** The token's running jobs carry on, and its waiting jobs can still be approved; each request names the token that asked.
 - **Rotating** means creating a new token, updating the client and revoking the old one. There is no grace period in which both work. `token create` refuses a name that a token still in use holds, so keeping the name means revoking the old token first; the new one then takes over its jobs.
-- **No expiry:** a token works until it is revoked. Expiry is on the [roadmap](../roadmap/token-expiry.md).
+- **No expiry:** a token works until it is revoked. Expiry is on the [roadmap](../roadmap/token-expiry.md). On a server, a leaked token therefore works from any address in `allow_from`, past the trusted IPs, such as any machine behind a listed home or office router, until it is revoked.
 - **Every refused request is logged,** with the address it came from, up to 60 a minute. Past that, the refusals are still made but not written one by one: when the minute ends, one line says how many more there were, from which addresses and why. A flood of refused connections then cannot fill the disk and stop every job through "no log, no run".
-- **In the VM, the token goes into the client's user-level settings,** never into a file inside a project, which may be committed with it.
+- **On the agent's machine, the token goes into the client's user-level settings,** never into a file inside a project, which may be committed with it.
 - **The agent can read its own token,** because it runs where the client runs. That is accepted: the token allows only what the gate allows, and it is not an SSH key. Revoking it, or stopping the server, cuts the agent off.
 
 ## Arguments
@@ -201,9 +201,9 @@ cancel_job(job_id="j-7f3a9c") →
 - **`cancel_job` answers in `wait_job`'s shape, with no lines,** once the job has ended or the layer has given up stopping it, within the 30 seconds a call may take. `kill_confirmed` says whether the command was seen to end, as described in [wrappers.md](wrappers.md#ending-and-stopping); a job withdrawn before approval never ran, so it has none.
 - **A job that had already ended is left as it was,** and `cancel_job` answers with its final state and `already_ended: true`, so the agent knows nothing was stopped.
 
-### Stopping a job from the laptop
+### Stopping a job from the gate machine
 
-The person on the laptop can see and stop jobs without the agent, with two commands that talk to the running server through `control.sock`, under the same rules as `shell-gate approve` and `reject`, as described in [approvals.md](approvals.md#commands-on-the-laptop):
+A person on the gate machine can see and stop jobs without the agent, with two commands that talk to the running server through `control.sock`, under the same rules as `shell-gate approve` and `reject`, as described in [approvals.md](approvals.md#commands-on-the-gate-machine):
 
 ```
 shell-gate jobs
@@ -217,8 +217,8 @@ shell-gate cancel --all
 - **`shell-gate jobs` lists every running and waiting job,** of every token, one line each: its id, state, command, target, how long ago it was requested, the token that asked, and its arguments, shown escaped as in `shell-gate pending`. It changes nothing.
 - **`shell-gate cancel <job id>` stops one job the way `cancel_job` does:** a running job gets `TERM` over a second channel, then `KILL` 10 seconds later, and ends as `cancelled` with `kill_confirmed`; a waiting one is withdrawn, its channel messages edited. It prints the job's final state once it has one.
 - **`shell-gate cancel --all` does that for every running and waiting job,** and prints each one's final state.
-- **The agent learns who stopped it:** its job ends as `cancelled`, with the reason `cancelled on the laptop`.
-- **Each cancel is logged as the laptop user,** like a decision from `shell-gate approve`.
+- **The agent learns who stopped it:** its job ends as `cancelled`, with the reason `cancelled on the gate machine`.
+- **Each cancel is logged as the server's user,** with the person who used `sudo`, if any, like a decision from `shell-gate approve`.
 - **When the server is not running,** they say so and change nothing. Stopping the server never stops a job, as described in [Why jobs and not one call](#why-jobs-and-not-one-call), so a job is stopped by starting the server and cancelling it.
 
 ### Reading part of a long output
@@ -355,7 +355,7 @@ The model sees a tool's result only when the call returns. A long command in a s
 
 Jobs belong to the layer, not to the MCP connection. A job keeps running if the agent's connection drops, and the agent finds it again with `list_jobs`. It stops only when it ends, when `cancel_job` stops it, or when it reaches its `timeout_s`.
 
-When the server stops, by a restart, a crash or a logout, its channels to its jobs go with it, but every command runs on, detached, on an SSH target or on the laptop alike, as described in [wrappers.md](wrappers.md#surviving-the-layer). The one exception is a laptop command at a logout or a reboot of the laptop, which may end it, as described in [wrappers.md](wrappers.md#the-self-wrapper). At the next start, before it accepts a request:
+When the server stops, by a restart, a crash or a logout, its channels to its jobs go with it, but every command runs on, detached, on an SSH target or on the gate machine alike, as described in [wrappers.md](wrappers.md#surviving-the-layer). The one exception is a `self` command at a reboot of the gate machine, or a logout on a laptop, which may end it, as described in [wrappers.md](wrappers.md#the-self-wrapper). At the next start, before it accepts a request:
 
 - **Every job still running is followed again,** on any target. The layer opens a new channel to it and reads on from where it stopped, under the same rules as after a broken channel, so the agent's `wait_job` simply carries on.
 - **Every job still waiting for approval ends as `cancelled`,** with the reason `the server restarted`. Every channel's message about it is edited and its buttons stop working, so an approval never carries over a restart, when the configuration or the packs may have changed. The agent asks again, which makes a new job.
@@ -379,7 +379,7 @@ A job that was stopped while it ran, `cancelled` or `timed_out`, also says in `k
 
 A denied request never becomes a running job, and neither does a refused call, but both are still written to the audit log.
 
-## What is kept on the laptop
+## What is kept on the gate machine
 
 Everything below lives in the instance's storage folder, described in [configuration.md](configuration.md#storage).
 
@@ -450,10 +450,10 @@ The server teaches the agent how to use it through the MCP `instructions` it sen
 - **`load_instructions` returns the instructions word for word,** the same text the server sends when a client connects, so there is one guide and never two to keep in step. An agent calls it when a `hint` sends it there, or whenever it lacks the details.
 - **A test pins the sizes,** as described in [testing.md](testing.md#sizes-of-the-guidance), so guidance that grows fails CI instead of costing quietly on every turn.
 - **It guides; it never enforces.** Every rule it describes is also checked by the layer, as ground rule 1 in [README.md](README.md) says.
-- **No plugin.** Nothing for a client's plugin system ships with the server. Connection settings could not go in one anyway: the address and the token differ on every laptop, and a token never sits in a file that ships.
+- **No plugin.** Nothing for a client's plugin system ships with the server. Connection settings could not go in one anyway: the address and the token differ on every gate machine, and a token never sits in a file that ships.
 
 **Skills are out of scope.** A skill that uses the gate for a task, such as backing up a whole LXD server, is the agent's side of the work, not the engine's. It can combine commands from any number of packs, and it lives wherever its author keeps it: its own repository, a pack's repository, or the engineer's own files. This repository holds no skills and no rules for them. Every step a skill takes is an ordinary `run_command` call, checked by the layer like any other: a command that is not installed, is disabled or needs approval is handled exactly as it would be without the skill.
 
 ## Permissions in the client
 
-An MCP client's per-tool permissions, such as Claude Code's, see `run_command` as one tool, whatever command it is asked to run. The layer's execution checks are the real gate, and they are the stronger one: they run on the laptop, outside the VM.
+An MCP client's per-tool permissions, such as Claude Code's, see `run_command` as one tool, whatever command it is asked to run. The layer's execution checks are the real gate, and they are the stronger one: they run on the gate machine, outside the agent's machine.
