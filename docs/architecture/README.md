@@ -19,6 +19,8 @@ These docs are the single record of every decision and rule. Nothing about the d
 | [configuration.md](configuration.md) | The instance's own configuration file: where it lives and what it holds |
 | [approvals.md](approvals.md) | How a person approves a manual command: laptop commands and channels such as Telegram and Slack |
 | [project-setup.md](project-setup.md) | The Python version, tools and libraries the code is built with |
+| [code-style.md](code-style.md) | The rules the code, the tests and the comments are written to: an implementation guideline |
+| [tool-settings.md](tool-settings.md) | The exact settings of `tox.ini`, `setup.cfg` and `.editorconfig` the code starts with: an implementation guideline |
 | [testing.md](testing.md) | How the layer is tested: the fake runner, a throwaway SSH server, the test packs and the release checks |
 | [failure-handling.md](failure-handling.md) | Fail hard, nothing silent: startup checks and runtime failure states |
 | [decisions.md](decisions.md) | Every decision, with its reason and the alternatives that were rejected |

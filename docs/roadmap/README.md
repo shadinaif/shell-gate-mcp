@@ -12,6 +12,7 @@ Nothing here is decided. An entry records an idea so it is not lost; the decided
 | [Following a long job without polling](waiting-without-polling.md) | A `shell-gate wait` program in the VM that follows a job, so the model makes no turns while it runs |
 | [Friendlier escaped output](friendlier-escaped-output.md) | Showing text the layer did not write, such as a pack's diff, with fewer raw escapes, without letting it control the terminal |
 | [Keeping job output in check](job-output-growth.md) | Rotating or capping job output without breaking the job tools, and notifying a person when output or a disk grows |
+| [Keeping the audit log's growth in check](audit-log-growth.md) | Research into keeping the audit log from filling the disk, where a full disk stops every job |
 | [Alerts](alerts.md) | Telling a person when the events `shell-gate log --summary` counts happen, instead of waiting for them to look |
 | [Token expiry](token-expiry.md) | Client tokens that stop working on their own after a set time |
 | [Sharing jobs between tokens](sharing-jobs.md) | Letting a job started with one client token be followed or managed with another |

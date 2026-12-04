@@ -10,7 +10,7 @@
 
 ### Linux and macOS
 
-The first release runs on Linux and macOS, and says so: on any other system, startup refuses with `shell-gate supports Linux and macOS only`, rather than running with checks that were never built for that system. Several of the layer's guarantees rest on Unix behaviour that both share: owner-only file permissions, `exec` passing a real list of arguments, and `sudo -u` and `bash` for the `self` target. Files live in the same places on both, as described in [configuration.md](configuration.md#same-paths-on-linux-and-macos). The VM network and the service files for each system are covered below, and the `self` target's setup in [targets.md](targets.md#the-laptop-as-a-target-self). Windows is on the [roadmap](../roadmap/windows.md).
+The first release runs on Linux and macOS, and says so: on any other system, startup refuses with `shell-gate supports Linux and macOS only`, rather than running with checks that were never built for that system. Several of the layer's guarantees rest on Unix behaviour that both share: owner-only file permissions, and `sudo -u` and `bash` for the `self` target. Files live in the same places on both, as described in [configuration.md](configuration.md#same-paths-on-linux-and-macos). The VM network and the service files for each system are covered below, and the `self` target's setup in [targets.md](targets.md#the-laptop-as-a-target-self). Windows is on the [roadmap](../roadmap/windows.md).
 
 ### Several targets
 
@@ -40,6 +40,7 @@ listen:
   address: 10.50.130.1          # required, no default
   port: 8750                    # optional; 8750 when left out
   allow_from: [10.50.130.123]   # required: the addresses of the MCP clients
+  address_wait_min: 5           # optional; 5 when left out, from 1 to 60
   tls: disabled                 # required: disabled, or {cert: ..., key: ...}
 ```
 
@@ -49,6 +50,7 @@ The MCP server listens on the laptop's address on the VM network, never on an ad
 
 - **`address` is required.** The address that reaches the VM differs on every laptop, and a guessed default is how a server ends up on the wrong network.
 - **Startup refuses an address that listens everywhere,** such as `0.0.0.0` or `::`, and an address that is not on one of the laptop's own network interfaces. The interfaces and their addresses come from the `psutil` library, the same way on Linux and macOS. `127.0.0.1` is allowed, for an MCP client on the laptop itself, such as to try the server before setting up a VM. Startup then warns, on the console and in the audit log: `This is allowed for development and testing purposes only. Having the client and the MCP server on the same machine will most likely defeat the purpose of the MCP server itself, and make it a burden: an extra, unneeded layer.` A client that runs as the layer's own user can reach everything the layer can, and the layer cannot tell which user connects over TCP.
+- **Startup waits a while for an address that is not there yet.** A VM network may not exist when the server starts: on macOS, UTM's `bridge100` exists only while a VM runs, and on Linux, libvirt's `virbr0` belongs to a system service that may come up after the user's services. So when every other check passes but `address` is on none of the laptop's interfaces, the server says so once, on the console and in the audit log, and looks again every few seconds, for up to `address_wait_min` minutes, 5 unless set otherwise, from 1 to 60. When the address appears, it starts, and says so. When the time runs out, it refuses to start, naming the address and the addresses it found, so a mistyped address still fails loudly. Every other problem stops startup at once, without waiting, and nothing is served or followed while it waits.
 - **The port defaults to 8750,** away from the usual development ports. Any free port works.
 - **A port already in use stops startup,** naming the port. The server never picks another one on its own, which would leave the client pointing at the wrong place.
 
@@ -73,12 +75,23 @@ Linux and macOS both accept traffic for any of their own addresses on any networ
 
 ### TLS
 
-TLS is a required choice, with no default: `tls: disabled`, or `tls: {cert: ..., key: ...}`. Leaving it out stops startup, so nobody runs plain HTTP without having chosen it.
+TLS is a required choice, with no default: `tls: disabled`, or a certificate and its key. Leaving it out stops startup, so nobody runs plain HTTP without having chosen it.
+
+```yaml
+listen:
+  tls:
+    cert: keys/tls_cert.pem
+    key: keys/tls_key.pem
+    warn_after_days: 30         # optional; 30 when left out, from 1 to 365
+```
 
 - **Why it matters even inside the laptop:** another VM on the same virtual network can pretend to be the laptop's address, read the requests and take the bearer token. Libvirt's default network does not stop that. Root on the laptop can read everything anyway, so TLS does not protect against them.
 - **`tls: disabled` is safe** on `127.0.0.1`, or on a VM network where every VM is yours. The docs say so plainly.
-- **TLS works from the first release.** `shell-gate tls init` creates a certificate for the listen address.
-- **The private key is readable only by its owner,** like the SSH keys, and startup refuses it otherwise. `tls init` writes it that way. The certificate holds no secret, so anyone may read it.
+- **TLS works from the first release.** `shell-gate tls init` creates a certificate for the listen address and writes it to `keys/tls_cert.pem`, with its private key in `keys/tls_key.pem`, in the same `keys/` folder as the SSH keys, next to the configuration file in use. It never writes `config.yaml`: it prints the lines to add there, `cert` and `key` as above, whose paths are relative to the configuration file. The certificate is self-signed and valid for 10 years.
+- **The private key is readable only by its owner,** like the SSH keys, and startup refuses it otherwise. `tls init` writes it that way, and the advice to keep `keys/` out of backups and syncing covers it too. The certificate holds no secret, so anyone may read it.
+- **Renewing means running `tls init` again,** such as after the `listen` address changes or when the certificate gets old. It shows the files it is about to replace and waits for a yes, and it is logged like the first run. Every client then has to trust the new certificate.
+- **Startup checks the certificate:** an expired one, or one that does not name the listen address, stops startup, naming the problem and `tls init`.
+- **Startup warns when the certificate is older than `warn_after_days`,** counted from the date it was made, 30 days unless set otherwise, from 1 to 365. The warning goes to the console and the audit log, such as `the TLS certificate is 45 days old, past warn_after_days 30; run shell-gate tls init to make a new one`, and startup carries on. A certificate renewed often limits how long a copied key stays useful.
 - **How each client trusts the certificate is planned for the user documentation,** one entry per client it covers, since each reads trusted certificates its own way: `NODE_EXTRA_CA_CERTS` for clients built on Node.js, such as Claude Code, and the system's or the editor's own trust store for others.
 
 ### Tokens and targets
@@ -128,6 +141,8 @@ Both point at `~/.local/bin/shell-gate`, where the installer puts it, as describ
 ## The off switch
 
 Stopping the MCP server on the laptop cuts the agent off completely. There are no credentials in the VM to revoke.
+
+It never stops a command that is already running: every command runs detached, and the next start follows it on. The person stops one, or all of them, with `shell-gate cancel` on the laptop, as described in [mcp-interface.md](mcp-interface.md#stopping-a-job-from-the-laptop).
 
 ## What the server trusts
 

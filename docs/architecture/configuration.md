@@ -4,8 +4,9 @@ An instance is one running MCP server with its own configuration. The configurat
 
 ## Where it lives
 
-- **One YAML file, `~/.config/shell-gate/config.yaml`.** It follows `XDG_CONFIG_HOME` when that is set. The path is the same on Linux and macOS, as described in [Same paths on Linux and macOS](#same-paths-on-linux-and-macos). YAML, because everything else the engineer writes by hand is YAML too: `command.yaml`, `pack.yaml` and the examples throughout these docs.
+- **One YAML file, `~/.config/shell-gate/config.yaml`.** The path is fixed: it never follows `XDG_CONFIG_HOME`, as described in [Same paths on Linux and macOS](#same-paths-on-linux-and-macos). The path is the same on Linux and macOS, as described in [Same paths on Linux and macOS](#same-paths-on-linux-and-macos). YAML, because everything else the engineer writes by hand is YAML too: `command.yaml`, `pack.yaml` and the examples throughout these docs.
 - **`shell-gate serve --config <path>` uses another file.** One file is one instance, so two instances on one laptop are two files.
+- **Every `shell-gate` command takes `--config <path>` too,** such as `shell-gate approve --config ~/staging.yaml j-123`, and works on the instance that file belongs to: its files next to it, and its `control.sock` in the storage folder it names. Without `--config`, every command uses the default file, so a command meant for a second instance names it each time.
 - **Only its owner can read it.** It holds the approval channels' tokens, so startup refuses a file that anyone else can read, as it does for the SSH key files.
 - **It lives outside `commands/` and the job folders,** so nothing installed from a pack can touch it. Startup refuses a configuration file inside either.
 - **Unknown fields are refused,** as everywhere else.
@@ -28,7 +29,7 @@ Every YAML file the layer reads follows YAML 1.2: `config.yaml`, `tokens.yaml`, 
 - **Why:** under YAML 1.1, which PyYAML and every loader built on libyaml follow, a bare `off`, `on`, `yes` or `no` becomes a boolean, so a value written as a word arrives as `true` or `false`. Under YAML 1.2 only `true` and `false` are booleans.
 - **Settings take words, not on and off.** Where a setting has a "not used" value, it is the word `disabled`, as in `tls: disabled` and `execution: disabled`, so it reads the same to a person and to the loader.
 - **A boolean where a word is expected is refused,** never guessed at: `tls: false` stops startup with `tls must be disabled or {cert, key}`.
-- **Every number setting is a whole number of at least 1:** `defaults.timeout_s` and `validator_timeout_s`, the three `limits`, `approvals.expire_after_min` and `keep_jobs_days` in `config.yaml`, `max_args_kb` in `pack.yaml`, `command.yaml` and `command_overrides`, and `timeout_s` in `command.yaml`. Startup, `reload`, `pack install` and `pack update` refuse 0, a negative number, a fraction, a word or a boolean, naming the setting, such as `limits.active_jobs_per_token must be a whole number of at least 1`. Taken as written, a 0 would kill every command at once, deny or expire every request, or refuse every call with arguments, so a mistaken one is caught before the server runs. A very large value, such as `keep_jobs_days: 3650`, keeps something almost for ever.
+- **Every number setting is a whole number of at least 1:** `defaults.timeout_s` and `validator_timeout_s`, the three `limits`, `listen.address_wait_min`, `listen.tls.warn_after_days`, `approvals.expire_after_min` and `keep_jobs_days` in `config.yaml`, `max_args_kb` in `pack.yaml`, `command.yaml` and `command_overrides`, and `timeout_s` in `command.yaml`. Startup, `reload`, `pack install` and `pack update` refuse 0, a negative number, a fraction, a word or a boolean, naming the setting, such as `limits.active_jobs_per_token must be a whole number of at least 1`. Taken as written, a 0 would kill every command at once, deny or expire every request, or refuse every call with arguments, so a mistaken one is caught before the server runs. A very large value, such as `keep_jobs_days: 3650`, keeps something almost for ever.
 - **A test pins it:** `tls: disabled` loads as the word, a bare `off` loads as the word `off` and is refused as an unknown value, and `tls: false` is refused. A library update cannot quietly bring the YAML 1.1 rules back.
 
 ## Defaults
@@ -73,7 +74,7 @@ limits:
 ├── known_hosts      ← written by shell-gate target add and jump add
 ├── tokens.yaml      ← written by shell-gate token create and revoke: names and hashes only
 ├── commands/        ← written by shell-gate pack, and by hand for a local pack: the packs and packs.lock
-└── keys/            ← written by shell-gate target init and rotate-key, and jump init and rotate-key: one target-<name>_ed25519 per SSH target and one jump-<name>_ed25519 per jump host
+└── keys/            ← written by shell-gate target init and rotate-key, and jump init and rotate-key: one target-<name>_ed25519 per SSH target and one jump-<name>_ed25519 per jump host; and by shell-gate tls init: tls_cert.pem and tls_key.pem
 ```
 
 - **Why:** a command that rewrites YAML loses the engineer's comments and layout, and can clash with an edit open in their editor.
@@ -96,7 +97,7 @@ Startup checks every section, as listed in [failure-handling.md](failure-handlin
 
 ## Storage
 
-The job folders and the audit log live apart from the configuration, in `~/.local/state/shell-gate/`, following `XDG_STATE_HOME` when that is set:
+The job folders and the audit log live apart from the configuration, in `~/.local/state/shell-gate/`, a fixed path that never follows `XDG_STATE_HOME`:
 
 ```
 ~/.local/state/shell-gate/
@@ -116,7 +117,7 @@ storage:
 - **A second instance must say where its storage goes.** A configuration file other than the default must set `storage.dir`, and startup refuses it otherwise, so two instances never write into one audit log by accident.
 - **One server per folder.** A running server holds a lock on its storage folder, and a second server started on the same folder stops at once: `another shell-gate server is using ~/.local/state/shell-gate`.
 - **Only its owner can read it,** like the configuration, because job output can hold anything a command printed.
-- **A job's output has no size limit,** bounded only by its `timeout_s`. Keeping the disk from filling, here or in a target's `job_dir`, is the engineer's concern in the first release. Rotating or capping job output, and notifications as it grows, are on the [roadmap](../roadmap/job-output-growth.md).
+- **A job's output has no size limit,** bounded only by its `timeout_s`. A runaway command can fill a disk, here or in a target's `job_dir`. That risk is accepted; keeping job output in check is on the [roadmap](../roadmap/job-output-growth.md).
 
 ### Cleaning up job folders
 
@@ -133,8 +134,8 @@ storage:
 - **Any rotation that renames the file works, with no setup.** The layer opens `audit.log`, appends the entry and closes it again for every event, so after a rename the next event starts a fresh `audit.log`, and no entry goes into a file that was just moved away.
 - **A rotation that copies the file and then empties it,** such as `logrotate`'s `copytruncate`, can lose an entry written in between, and the docs warn against it.
 - **"No log, no run" still holds:** if an entry cannot be written, the request is refused.
-- **Every `shell-gate` command that changes the instance is logged too,** with what changed: `pack install`, `update` and `remove`, with the pack's name, version, source, commit and hash; `token create` and `revoke`, with the token's name, never the token; `target add` and `jump add`, with the host key's fingerprint; `target init` and `rotate-key`, and `jump init` and `rotate-key`, with the new key's fingerprint; and `reload`. A refused attempt, such as a pack that fails its checks, is logged too. The log then tells when a pack arrived, which tokens existed and which host keys were accepted.
-- **Denied requests and refused calls are logged in full, with no limit,** so a person sees exactly what went wrong. An agent that keeps sending them grows the log quickly; keeping the disk from filling is the engineer's concern in the first release, as for job output.
+- **Every `shell-gate` command that changes the instance is logged too,** with what changed: `pack install`, `update` and `remove`, with the pack's name, version, source, commit and hash; `token create` and `revoke`, with the token's name, never the token; `target add` and `jump add`, with the host key's fingerprint; `target init` and `rotate-key`, and `jump init` and `rotate-key`, with the new key's fingerprint; `tls init`, with the new certificate's fingerprint; and `reload`. A refused attempt, such as a pack that fails its checks, is logged too. The log then tells when a pack arrived, which tokens existed and which host keys were accepted.
+- **Denied requests and refused calls are logged in full, with no limit,** so a person sees exactly what went wrong. An agent that keeps sending them grows the log quickly, and a full disk stops every job through "no log, no run". That risk is accepted; research into keeping the log's growth in check is on the [roadmap](../roadmap/audit-log-growth.md).
 
 ## Same paths on Linux and macOS
 
@@ -143,4 +144,5 @@ Both systems use `~/.config/shell-gate/` and `~/.local/state/shell-gate/`, rathe
 - **One set of docs and commands:** every example, setup step and message is the same on both systems.
 - **Command-line tools on macOS commonly do the same,** such as `gh`.
 - **No space in any path,** which `Application Support` would force every hand-typed path, `ssh -i` line and script to quote.
+- **The paths never follow `XDG_CONFIG_HOME` or `XDG_STATE_HOME`.** A shell's startup file can set them for every terminal, but a service never reads it, so a command in a terminal and the server run as a service would use two different instances without a word. An engineer who keeps the files elsewhere uses `--config`, and `storage.dir` in that file.
 - **The layer works these paths out itself,** with no library for each system's places. A Windows port would choose its own.

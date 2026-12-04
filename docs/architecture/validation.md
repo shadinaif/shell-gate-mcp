@@ -64,12 +64,16 @@ if __name__ == '__main__':
 
 ### What a validator gets
 
+A validator starts with a clean environment, `env -i`, and gets only what is listed here, however the server was started, from a terminal or as a service. The same validator then behaves the same either way, and nothing the engineer exported in their shell, such as a token or a Python setting like `PYTHONHOME` or `PYTHONWARNINGS`, reaches pack code unless the pack asks for it by name.
+
+- **`HOME`** of the layer's own user, and **the fixed `PATH`** every command gets, as described in [wrappers.md](wrappers.md#starting-a-command). No locale is set, so Python reads and writes UTF-8 by itself.
 - **`LAYER_COMMAND`** in its environment: the full name of the command being validated, for example `lxd.apt-upgrade`. Code that needs to know the command reads `os.environ['LAYER_COMMAND']`, never works it out from file paths.
 - **`PYTHONPATH` pointing at its own namespace's folder,** such as `commands/lxd/`, so shared code is imported as a package: `from _helpers.instances import is_protected`. Importing through the `_helpers` package means a helper named after a standard module, such as `json.py`, can never shadow the real one.
+- **The variables its pack asks for, by name.** A pack lists them in `validator_env` in its `pack.yaml`, such as `validator_env: [LXD_PROTECTED]`, as described in [commands.md](commands.md#packyaml). Each is passed from the server's own environment, with its value at the time of the call, to every validator of that pack; one the server's environment lacks is not set at all, and the validator sees it missing. A server run as a service gets its environment from the service file, so a variable a pack needs is set there, with `Environment=` in the systemd unit or `EnvironmentVariables` in the LaunchAgent.
 
 ## Shared helpers: `_helpers/`
 
-Each namespace has its own helpers, at the root of the namespace. A command pack is therefore self-contained: copying its folder brings everything its validators need.
+Each namespace has its own helpers, at the root of the namespace. A command pack is therefore self-contained: copying its folder brings everything its validators need, and the pack is recognized once `packs.lock` has its entry, as described in [commands.md](commands.md#installing-a-pack).
 
 ```
 commands/

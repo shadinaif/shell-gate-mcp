@@ -40,28 +40,9 @@ Development uses `uv`, the same tool the engineer installs with.
 
 ## Tests and quality checks
 
-`tox`, with the `tox-uv` plugin, is the one entry point: a developer runs it before pushing, and CI runs exactly the same command. The list of checks lives in `tox.ini` only.
+`tox`, with the `tox-uv` plugin, is the one entry point: a developer runs it before pushing, and CI runs exactly the same command. The list of checks lives in `tox.ini` only. Its exact contents are in [tool-settings.md](tool-settings.md#toxini).
 
-```ini
-[tox]
-envlist = py312, py315, quality
-
-[testenv]
-dependency_groups = test
-commands =
-    pytest --cov --cov-branch --cov-fail-under=100 {posargs}
-
-[testenv:quality]
-dependency_groups = quality
-commands =
-    flake8 shell_gate tests
-    mypy shell_gate
-    pycodestyle shell_gate tests
-    pylint shell_gate tests
-    isort --check-only --diff shell_gate tests
-```
-
-- **`pytest`** runs the tests, in the style the test rules ask for: a plain `assert` with a message, and a docstring that starts with "Verify that".
+- **`pytest`** runs the tests, written to the rules in [code-style.md](code-style.md#tests): a plain `assert` with a message, and a docstring that starts with "Verify that".
 - **Coverage is 100%, branches included,** and the run fails below it. The layer is a gate, so an untested branch is a check nobody has seen work. A line that truly cannot be tested is marked on its own, with a reason.
 - **The quality tools** are `flake8`, `mypy`, `pycodestyle`, `pylint` and `isort --check-only`, and every one of them must pass. `pydocstyle` is not used: its project was archived in 2023 and gets no more fixes.
 - **Their versions come from `uv.lock`,** through dependency groups in `pyproject.toml`, like every other dependency.
@@ -70,30 +51,9 @@ commands =
 
 ### `setup.cfg`
 
-The tools' settings live in `setup.cfg`, because `flake8` cannot read `pyproject.toml`:
+The tools' settings live in `setup.cfg`, because `flake8` cannot read `pyproject.toml`. The exact settings, with those of `.editorconfig`, are in [tool-settings.md](tool-settings.md#setupcfg).
 
-```ini
-[isort]
-include_trailing_comma = True
-indent = '    '
-line_length = 120
-multi_line_output = 3
-
-[flake8]
-max-line-length = 120
-ignore = F401,Q003,W504
-
-[mypy]
-strict = True
-warn_unused_configs = True
-
-# One section for each library that ships no type information, by name:
-# [mypy-some_library.*]
-# ignore_missing_imports = True
-```
-
-- **`isort`** writes one import per line with a trailing comma, the style the code rules ask for.
-- **`flake8`**: setting `ignore` replaces flake8's default list, which turns `W503` on, so a line in a boolean chain breaks after the operator. `Q003` comes from the `flake8-quotes` plugin, which is one of the quality dependencies. `F401`, unused imports, is left to `pylint`, which reports them as `unused-import`.
+- **`isort` writes one import per line, each with a trailing comma,** so adding or removing an import never touches the line above it.
 - **`mypy` runs in strict mode** on `shell_gate`: every function is typed, nothing turns quietly into `Any`, and `None` must be handled before a value is used. In a gate, an unchecked `None` is a crash at best and a skipped check at worst. Starting strict on an empty project costs almost nothing; turning it on later means fixing every file at once.
 - **No global `ignore_missing_imports`.** A library without type information gets a section of its own, by name, so a misspelled import never turns quietly into `Any`.
 - **The tests are not type-checked strictly,** since fixtures and fakes would need many annotations for little gain.
