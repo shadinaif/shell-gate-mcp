@@ -1,12 +1,12 @@
 # Following a long job without polling
 
-**The idea:** a small program, `shell-gate wait <job_id>`, that the agent runs in its VM while a job runs. It calls `wait_job` over MCP until the job ends, prints `wait_job`'s final answer as one line and exits, so the model makes no turns while it waits. Every `wait_job` that answers `running` is a full turn that sends the agent's whole context again: a 15-minute job followed every 30 seconds costs about 30 turns, and with the waiter one.
+**The idea:** a small program, `shell-gate wait <job_id>`, that the agent runs on its own machine while a job runs. It calls `wait_job` over MCP until the job ends, prints `wait_job`'s final answer as one line and exits, so the model makes no turns while it waits. Every `wait_job` that answers `running` is a full turn that sends the agent's whole context again: a 15-minute job followed every 30 seconds costs about 30 turns, and with the waiter one.
 
-**Why it waits:** the first release follows a job with `wait_job` alone, which works in every MCP client. The waiter saves the most only in a client that wakes the agent when a background command exits, and as of 2026-11-16 only Claude Code clearly does. It also needs a second install in the VM and a token of its own. `run_command`'s `wait_s` already saves the turn for jobs that end within seconds.
+**Why it waits:** the first release follows a job with `wait_job` alone, which works in every MCP client. The waiter saves the most only in a client that wakes the agent when a background command exits, and as of 2026-11-16 only Claude Code clearly does. It also needs a second install on the agent's machine and a token of its own. `run_command`'s `wait_s` already saves the turn for jobs that end within seconds.
 
 **A design already discussed:**
 
-- **Part of the `shell-gate-mcp` package,** installed in the VM with `uv tool install`, so it is tested and released with the server. The package holds no keys and no packs.
+- **Part of the `shell-gate-mcp` package,** installed on the agent's machine with `uv tool install`, so it is tested and released with the server. The package holds no keys and no packs.
 - **In the background,** where the client wakes the agent when it exits: one turn per job. **In the foreground,** with `--max-s N` to stop before the shell tool's own time limit and print the running status, so a 15-minute job costs about 4 turns in any client with a shell.
 - **The agent reads the printed answer, never the exit code,** and checks the job itself with `wait_job(timeout_s=0, tail=0)` when it wakes, so a waiter that was killed never looks like a finished job. Claude Code has reported a background command's exit code wrongly.
 - **It always ends:** when the job ends, which `timeout_s` and approval expiry bound; at once, loudly, when the token is refused, the job id is unknown or the server's major version differs; and after 60 seconds of retrying a dropped connection, with a line on stderr for each try.

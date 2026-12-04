@@ -20,9 +20,11 @@ A throwaway OpenSSH server in a container, with a `shellgate` user, a `restrict,
 
 - A changed host key is refused before anything runs, and so is a host key found only in the system's `/etc/ssh/ssh_known_hosts`.
 - A key used from the wrong address is refused.
-- With two instances on one laptop, every `shell-gate` command given `--config` works on that instance's files and server, and without it on the default one.
+- `shell-gate reload` with a changed `allow_from` applies it with no restart: a removed address is refused from its next request, an added one is let in, and a job waiting for approval keeps waiting. A change to any other part of `listen` is still refused.
+- With two instances on one gate machine, every `shell-gate` command given `--config` works on that instance's files and server, and without it on the default one.
 - Startup waits for a `listen` address that is not on any interface yet, starts once it appears, and refuses, naming the address, when `address_wait_min` passes first; another broken check stops startup at once, without waiting.
-- With TLS on, startup refuses an expired certificate or one that does not name the listen address, and warns, then starts, when the certificate is older than `warn_after_days`; a `warn_after_days` of 0 or 366 is refused.
+- With TLS on, startup refuses an expired certificate or one that does not name the listen address, and warns, then starts, when the certificate is older than `warn_after_days`; a `warn_after_days` of 0 or 366 is refused. With TLS disabled, startup warns and starts on any address but `127.0.0.1`, and gives no such warning there.
+- `tls init --name` puts the listen address and each name given in the certificate, and running it again keeps those names unless new ones are given. A client that connects by a DNS name set for the run, such as in its hosts file, accepts a certificate that names it, and refuses one that does not, as a client of a server reached by its public name does.
 - A jump host key with the line `jump init` prints forwards to a target but runs no command on the jump host, and one without `command="false"` makes `jump test` warn and carry on.
 - A dropped connection does not stop the command, and the layer follows the job again once it reconnects.
 - A server stopped and started again while a job runs follows the same job on from where it stopped.
@@ -31,7 +33,7 @@ A throwaway OpenSSH server in a container, with a `shellgate` user, a `restrict,
 - A command still running when its `timeout_s` passes, with the target out of the layer's reach, is stopped by the wrapper on the target.
 - A job that ended while the target was out of reach for longer than its `timeout_s` gets its real ending from one last look once the target is back, and one whose target never comes back ends as `timed_out` with `kill_confirmed: false`.
 - `cancel_job` and `timeout_s` really stop the command on the server, and `kill_confirmed` says so.
-- `shell-gate cancel` stops one job, and `cancel --all` every running and waiting job, the same way, each logged as the laptop user, while `shell-gate jobs` lists them with every token's jobs.
+- `shell-gate cancel` stops one job, and `cancel --all` every running and waiting job, the same way, each logged as the server's user, while `shell-gate jobs` lists them with every token's jobs. Run through `sudo`, `approve`, `reject`, `cancel` and every command that changes the instance log the `SUDO_USER` beside the server's user.
 - A script really arrives whole, and runs detached, and a connection that drops while it is sent never runs half of it.
 
 These run on Linux CI. The container is only test equipment, never a way of running the layer.
