@@ -46,10 +46,10 @@ After the checks above pass, startup connects to every jump host the way `shell-
 | Where | What must never happen | What happens instead |
 |---|---|---|
 | Audit log | The log write fails and the job runs anyway | No log, no run: the request is refused |
-| Request from an address not in `allow_from` | The token is checked, or the request is served | Refused before the token is looked at, and logged with the address it came from |
-| A flood of refused connections | The audit log fills the disk, and every job stops on "no log, no run" | Up to 60 refusals a minute are logged one by one; past that, one line per minute says how many more there were, from where and why |
-| Request with an `Origin` header | A web page in a browser reaches the server through DNS rebinding | Refused before the token is looked at, and logged |
-| Missing, unknown or revoked token | The request is served | Refused before anything else, and logged with the address it came from |
+| Connection from an address not in `allow_from` | The TLS handshake starts, the request is read, or it is served | Closed as soon as it is accepted, before TLS and HTTP, and logged with the address it came from |
+| A flood of refused connections | The audit log fills the disk, and every job stops on "no log, no run" | Each kind of refusal, an address outside `allow_from`, an `Origin` header and a missing, unknown or revoked token, has its own cap: up to 60 a minute are logged one by one, and past that, one line per minute says how many more of that kind there were and from where |
+| Request with an `Origin` header | A web page in a browser reaches the server through DNS rebinding | Refused before the token is looked at, and logged under its own cap |
+| Missing, unknown or revoked token | The request is served | Refused before the request is served, and logged with the address it came from, under its own cap; a revoked token by its name, never a token's value |
 | Disabled command | It is reported as missing, or runs anyway | Refused with `disabled by local configuration` |
 | Installed pack edited by hand | The edited code runs | Every command of that pack is refused, naming the pack whose files no longer match `packs.lock` |
 | `commands/` and `packs.lock` disagree while the server runs, such as a pack folder copied in or deleted by hand | The pack's commands run, or vanish without a word | The pack is listed as refused, naming the mismatch, its commands are refused, and the next start refuses |

@@ -81,7 +81,7 @@ They sit in the instance's configuration file, described in [configuration.md](c
 - **The key is always `keys/target-<target>_ed25519`,** next to the configuration file in use, as described in [configuration.md](configuration.md). A target's definition has no `key` field, so a target can never be pointed at the owner's personal key, and a mistyped path cannot pick the wrong one. An SSH target without its key stops startup: `no key for lxd-host; run shell-gate target init lxd-host`.
 - **No passphrase,** because the layer runs unattended and an approval must never wait for someone to type one. File permissions protect the key instead: the server refuses to start if the key file can be read by anyone but its owner.
 - **A copied key stays usable,** as with any SSH key in `~/.ssh`, so planned for the user documentation: on a laptop, keep `keys/` out of backups and out of anything that syncs `~/.config`, and turn on full-disk encryption; on a server, keep it out of disk snapshots, machine images and the provider's backups.
-- **Created and rotated by commands:** `shell-gate target init <name>` creates the key and prints the line to add on the server, and `shell-gate target rotate-key <name>` replaces it, switching over only once the new key works.
+- **Created and rotated by commands:** `shell-gate target init <name>` creates the key and prints the line to add on the target, and `shell-gate target rotate-key <name>` replaces it, switching over only once the new key works.
 
 ### How the layer runs SSH
 
@@ -129,39 +129,39 @@ A target that is reached through another machine names it in `jump`, one of the 
   These options sit in the jump user's `authorized_keys` on the jump host, which enforces them; the gate machine's `ssh` command is the same either way. Forwarding is not limited to the targets behind the jump host, so adding a target, or moving one, needs no change on the jump host. Only a copy of the key could use it for anything else, a risk accepted for every key, as described in [A dedicated key for each target](#a-dedicated-key-for-each-target).
 - **A broader line is allowed, with a warning.** The engineer may give the jump key more, such as a line without `command="false"`. `jump test` and startup try to run `true` on the jump host with the key, and when it runs, they warn on the console and in the audit log and carry on: `the key for jump host bastion can run commands there; a copy of it could too. The line jump init prints allows forwarding only.` The check sees whether commands run, not whether `from=` is there, since it always connects from the gate machine's address.
 
-### The server's host key is pinned
+### The target's host key is pinned
 
-- **`shell-gate target add <name>` makes the first connection,** shows the server's host key fingerprint, and saves it in the instance's own `known_hosts` only after the person compares it with the one on the server and confirms. The host key is never written in `config.yaml`.
-- **A changed host key is refused on every call,** before anything runs: `host key for lxd-host changed; run shell-gate target add lxd-host to confirm the new key`. This stops anyone who takes over the server's address from receiving commands.
+- **`shell-gate target add <name>` makes the first connection,** shows the target's host key fingerprint, and saves it in the instance's own `known_hosts` only after the person compares it with the one on the target and confirms. The host key is never written in `config.yaml`.
+- **A changed host key is refused on every call,** before anything runs: `host key for lxd-host changed; run shell-gate target add lxd-host to confirm the new key`. This stops anyone who takes over the target's address from receiving commands.
 - **The audit log records the host key fingerprint** with every job.
 
 ### How a command runs on an SSH target
 
-Every command runs through the SSH wrapper, which meets the interface every protocol's wrapper meets, as described in [wrappers.md](wrappers.md): it runs the command detached in a `job_dir` on the server, with the same clean environment as on every target, never the login's, streams its output back over the same connection, survives a dropped connection and a restart of the layer, keeps `timeout_s` itself, and is stopped over a second connection. Nothing of shell-gate's is installed on the server.
+Every command runs through the SSH wrapper, which meets the interface every protocol's wrapper meets, as described in [wrappers.md](wrappers.md): it runs the command detached in a `job_dir` on the target, with the same clean environment as on every target, never the login's, streams its output back over the same connection, survives a dropped connection and a restart of the layer, keeps `timeout_s` itself, and is stopped over a second connection. Nothing of shell-gate's is installed on the target.
 
-### The user on the server
+### The user on an SSH target
 
-- **A dedicated user,** such as `shellgate`: never `root`, and never the owner's own account. Its password is locked, so the layer's key is its only way in. The docs give the setup steps to run on the server.
+- **A dedicated user,** such as `shellgate`: never `root`, and never the owner's own account. Its password is locked, so the layer's key is its only way in. The docs give the setup steps to run on the target.
 - **Its login shell is POSIX-compatible,** such as `sh`, `dash`, `bash` or `zsh`. SSH hands the whole command string to the user's login shell, which parses it before anything runs, and the layer quotes every value with `shlex.quote`, which is right for such shells only. A login shell such as `fish` or `csh` would read the quoting differently, and one such as `nologin` or `false` runs nothing at all. The setup steps create the user with `bash`, and `target test` checks how the shell actually reads a quoted string. Its version does not matter: it only parses the command line once, so macOS's `/bin/bash` 3.2 is fine as a login shell, while the wrapper and scripts still run with `bash` 5.
-- **Its key is limited in `authorized_keys`, with nothing installed on the server:**
+- **Its key is limited in `authorized_keys`, with nothing installed on the target:**
 
   ```
   restrict,from="192.168.1.10" ssh-ed25519 AAAA... shell-gate-mcp lxd-host
   ```
 
-  `restrict` turns off forwarding, a terminal and `~/.ssh/rc`. `from=` accepts the key only from the address the server sees the gate machine's connection come from, so a copy of the key is useless from anywhere else.
+  `restrict` turns off forwarding, a terminal and `~/.ssh/rc`. `from=` accepts the key only from the address the target sees the gate machine's connection come from, so a copy of the key is useless from anywhere else.
 
-- **`from=` holds the address the server sees,** which is not always the gate machine's own:
+- **`from=` holds the address the target sees,** which is not always the gate machine's own:
   - **A server as the gate machine** has a fixed address of its own, which `from=` names exactly, so a copy of the key works from nowhere else.
   - **A laptop on the target's own network** is seen at its address there, such as `192.168.1.10`, which a router's DHCP may change unless the laptop gets a fixed one.
-  - **A laptop behind NAT,** such as a home or office router reaching a server on the internet, is seen at the router's public address, which every machine behind that router shares, so `from=` cannot tell the laptop from them.
-  - **A laptop that reaches the server from more than one network,** such as home and office, lists each address, comma-separated, since `from=` takes a list, and is refused from any other: every job for that target fails, with the key refused, until the line is changed.
+  - **A laptop behind NAT,** such as a home or office router reaching a target on the internet, is seen at the router's public address, which every machine behind that router shares, so `from=` cannot tell the laptop from them.
+  - **A laptop that reaches the target from more than one network,** such as home and office, lists each address, comma-separated, since `from=` takes a list, and is refused from any other: every job for that target fails, with the key refused, until the line is changed.
 
 ### When the user needs broad rights
 
-The commands a pack runs may need rights on the server that are close to root. When they do, the real boundary is the whitelist in `commands/`, not the server's permissions, and the docs say so plainly. How to narrow those rights for a particular kind of server belongs with the packs for it, not with the engine.
+The commands a pack runs may need rights on the target that are close to root. When they do, the real boundary is the whitelist in `commands/`, not the target's permissions, and the docs say so plainly. How to narrow those rights for a particular kind of target belongs with the packs for it, not with the engine.
 
-Two ways of narrowing them in the engine were rejected: `sudo` rules for specific commands, because a script runs through `bash` and `sudo` cannot limit what a script does, and a forced command in `authorized_keys`, because it means installing a program on the server and repeating the layer's checks there.
+Two ways of narrowing them in the engine were rejected: `sudo` rules for specific commands, because a script runs through `bash` and `sudo` cannot limit what a script does, and a forced command in `authorized_keys`, because it means installing a program on the target and repeating the layer's checks there.
 
 ## The gate machine as a target: `self`
 
@@ -221,7 +221,7 @@ shell-gate target test lxd-host     # checks the target end to end
   |---|---|
   | No connection | The target cannot be reached at that address and port |
   | Host key does not match | The server's key changed; confirm it with `shell-gate target add` |
-  | Key refused | The `authorized_keys` line is missing for that user, or `from=` does not match the address the server sees, such as after a laptop moved to another network |
+  | Key refused | The `authorized_keys` line is missing for that user, or `from=` does not match the address the target sees, such as after a laptop moved to another network |
   | No `bash` 5 or newer in the list | Scripts cannot run on this target; it names each `bash` found, with its path and version, and how to install a newer one |
   | `sudo` refused | The `sudo` rule for the `run_as` user is missing or asks for a password |
   | Shell not POSIX | The shell that parses the command line, the login shell over SSH, did not read a quoted test string exactly as the layer expects; it names the shell it found |

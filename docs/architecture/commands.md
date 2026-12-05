@@ -260,7 +260,7 @@ A pack has no way to ship a command that never runs: a command that must never r
 
 ### The command-line trap
 
-This applies to every target. A command reaches its wrapper as one command line, which a shell parses once: over SSH, because SSH joins its arguments into one string for the server's login shell, and on a `self` target, because its wrapper is started the same way, as described in [wrappers.md](wrappers.md#starting-a-command). An argument such as `web; rm -rf /` would become two commands. Two guards stop this:
+This applies to every target. A command reaches its wrapper as one command line, which a shell parses once: over SSH, because SSH joins its arguments into one string for the target user's login shell, and on a `self` target, because its wrapper is started the same way, as described in [wrappers.md](wrappers.md#starting-a-command). An argument such as `web; rm -rf /` would become two commands. Two guards stop this:
 
 1. **Strict patterns in the schemas,** so dangerous characters never pass validation.
 2. **Every element is quoted with `shlex.quote`** before it goes into the command line, in case a pattern is ever too loose.
@@ -299,7 +299,7 @@ On a `self` target, the same command line and script go to the `self` wrapper, r
 - **Scripts always run with `bash`.** Other interpreters are on the [roadmap](../roadmap/other-interpreters.md).
 - **The script is named in `command.yaml`,** as a plain file name inside the command's own folder, as described in [The files a command uses](#the-files-a-command-uses).
 
-**Trust.** A script runs with the SSH user's full rights on the server, so scripts are trusted code: written and reviewed by a human, living on the gate machine where the agent cannot edit them. The agent only chooses which command to run and supplies its arguments, and those are validated first.
+**Trust.** A script runs with the SSH user's full rights on its target, so scripts are trusted code: written and reviewed by a human, living on the gate machine where the agent cannot edit them. The agent only chooses which command to run and supplies its arguments, and those are validated first.
 
 ## What a command prints
 

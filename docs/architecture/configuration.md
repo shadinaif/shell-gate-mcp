@@ -4,7 +4,7 @@ An instance is one running MCP server with its own configuration. The configurat
 
 ## Where it lives
 
-- **One YAML file, `~/.config/shell-gate/config.yaml`.** The path is fixed: it never follows `XDG_CONFIG_HOME`, as described in [Same paths on Linux and macOS](#same-paths-on-linux-and-macos). The path is the same on Linux and macOS, as described in [Same paths on Linux and macOS](#same-paths-on-linux-and-macos). YAML, because everything else the engineer writes by hand is YAML too: `command.yaml`, `pack.yaml` and the examples throughout these docs.
+- **One YAML file, `~/.config/shell-gate/config.yaml`.** The path is fixed and the same on Linux and macOS: it never follows `XDG_CONFIG_HOME`, as described in [Same paths on Linux and macOS](#same-paths-on-linux-and-macos). YAML, because everything else the engineer writes by hand is YAML too: `command.yaml`, `pack.yaml` and the examples throughout these docs.
 - **`shell-gate serve --config <path>` uses another file.** One file is one instance, so two instances on one gate machine are two files.
 - **Every `shell-gate` command takes `--config <path>` too,** such as `shell-gate approve --config ~/staging.yaml j-123`, and works on the instance that file belongs to: its files next to it, and its `control.sock` in the storage folder it names. Without `--config`, every command uses the default file, so a command meant for a second instance names it each time.
 - **Only its owner can read it.** It holds the approval channels' tokens, so startup refuses a file that anyone else can read, as it does for the SSH key files.
@@ -102,7 +102,7 @@ The job folders and the audit log live apart from the configuration, in `~/.loca
 ```
 ~/.local/state/shell-gate/
 ├── audit.log
-├── control.sock     ← for shell-gate pending, approve and reject
+├── control.sock     ← for the commands that reach the running server, such as approve, jobs and cancel
 └── jobs/
     └── j-0142/      request.json, output.jsonl, result.json
 ```
@@ -135,7 +135,7 @@ storage:
 - **A rotation that copies the file and then empties it,** such as `logrotate`'s `copytruncate`, can lose an entry written in between, and the docs warn against it.
 - **"No log, no run" still holds:** if an entry cannot be written, the request is refused.
 - **Every `shell-gate` command that changes the instance is logged too,** with what changed: `pack install`, `update` and `remove`, with the pack's name, version, source, commit and hash; `token create` and `revoke`, with the token's name, never the token; `target add` and `jump add`, with the host key's fingerprint; `target init` and `rotate-key`, and `jump init` and `rotate-key`, with the new key's fingerprint; `tls init`, with the new certificate's fingerprint; and `reload`. A refused attempt, such as a pack that fails its checks, is logged too. Each line also names the person who ran the command through `sudo`, if any, from the `SUDO_USER` that `sudo` sets, as for a decision in [approvals.md](approvals.md#commands-on-the-gate-machine). The log then tells when a pack arrived, which tokens existed and which host keys were accepted.
-- **Denied requests and refused calls are logged in full, with no limit,** so a person sees exactly what went wrong. An agent that keeps sending them grows the log quickly, and a full disk stops every job through "no log, no run". That risk is accepted; research into keeping the log's growth in check is on the [roadmap](../roadmap/audit-log-growth.md).
+- **Denied requests and refused calls made with a valid token are logged in full, with no limit,** so a person sees exactly what went wrong. An agent that keeps sending them grows the log quickly, and a full disk stops every job through "no log, no run". That risk is accepted; research into keeping the log's growth in check is on the [roadmap](../roadmap/audit-log-growth.md). Requests refused before a token is accepted are capped instead, as described in [topology.md](topology.md#who-may-connect-allow_from).
 
 ## Same paths on Linux and macOS
 

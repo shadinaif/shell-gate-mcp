@@ -7,4 +7,5 @@ Records kept for their history. **Nothing here is a decision, a rule or a plan,*
 
 | Folder | What it holds |
 |---|---|
-| [qa/](qa/) | The findings of each review of the architecture docs, and how each was settled: [round 1](qa/round1.md), [round 2](qa/round2.md) and [round 3](qa/round3.md) |
+| [qa/](qa/) | The findings of each review of the architecture docs, and how each was settled: [round 1](qa/round1.md), [round 2](qa/round2.md), [round 3](qa/round3.md), [round 4](qa/round4.md) and [round 5](qa/round5.md) |
+| [public-server.md](public-server.md) | The impacts of letting the layer run on a Linux server, not only the laptop, and how each was settled |
