@@ -124,6 +124,7 @@ shell-gate pack install ./my-packs#backup
 - **`#<pack name>` is required,** even for a repository of one pack, and must be listed in its `pack-catalog.yaml`: `#lxd is not in pack-catalog.yaml, which lists docker`, or `name a pack with #<name>: this repository holds lxd and backup`. Only the folder of that name is installed.
 - **A local path is the repository's root,** and its pack folder is copied into `commands/` and marked as local. A relative path, such as `./my-packs`, is turned into the full path before it is recorded, such as `/home/you/my-packs`, so `pack update` finds the same repository from any folder.
 - **`pack update` uses the source recorded in `packs.lock`,** `#<pack name>` included, and refuses a new version whose `pack-catalog.yaml` no longer lists the pack.
+- **Git runs with its risky features forced off,** whatever the person's own git configuration says, as the layer sets every SSH option that matters itself: only HTTPS and SSH URLs, or a local path for a local pack; no submodules; no Git LFS or other filters; no hooks; and only the one commit, fetched shallow, never the whole history. Each is set with `-c` on git's command line, so the rest of the person's configuration, such as their credentials for a private repository, still applies. A pack that needs a submodule or an LFS file arrives without it, and the checks before the review fail on what is missing.
 
 **The lock file.** `commands/packs.lock` records every installed pack:
 
@@ -282,7 +283,7 @@ lxc exec "$ARG_INSTANCE" -- apt-get -y upgrade
 **How it runs.** Nothing of shell-gate's is installed on the target. The layer reads the script on the gate machine and sends it to the target's wrapper on standard input, with its arguments in the command line. The wrapper saves it in the job's folder and, once all of it has arrived, runs it detached with `bash`, as described in [wrappers.md](wrappers.md#starting-a-command). Over SSH:
 
 ```
-ssh <server> "ARG_INSTANCE='web' <bash 5> -c '<wrapper>'" < commands/lxd/apt-upgrade/run.sh
+ssh <target> "ARG_INSTANCE='web' <bash 5> -c '<wrapper>'" < commands/lxd/apt-upgrade/run.sh
 ```
 
 `<bash 5>` is the first `bash` 5 or newer that the layer's fixed list finds on the target, as described in [wrappers.md](wrappers.md#starting-a-command).

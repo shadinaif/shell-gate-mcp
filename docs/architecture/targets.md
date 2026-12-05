@@ -195,7 +195,7 @@ Some work belongs on the gate machine itself, on files and tools that live there
 
 An engineer who prefers SSH can reach the gate machine as an ordinary `ssh` target, `host: 127.0.0.1`, with a dedicated user there, instead of defining a `self` target. It is a supported setup, not a protocol of its own.
 
-- **It runs like any server:** through the SSH wrapper, with its own key, a pinned host key and `restrict,from="127.0.0.1"` in that user's `authorized_keys`. No `sudo` rule is needed; the user is created as for a `run_as` user.
+- **It runs like any SSH target:** through the SSH wrapper, with its own key, a pinned host key and `restrict,from="127.0.0.1"` in that user's `authorized_keys`. No `sudo` rule is needed; the user is created as for a `run_as` user.
 - **It needs an SSH server on the gate machine,** which the layer neither installs nor configures. A server has one already. On a laptop it is `openssh-server` on Linux, or Remote Login on macOS, which by default listens on every network interface and accepts passwords. Keeping it on the loopback address with keys only is the engineer's job, and some managed laptops forbid it.
 - **Commands get the same clean environment as on a `self` target,** the fixed `PATH` with Homebrew's folders first, since the SSH wrapper sets it, whatever the SSH login's own environment holds.
 - **A guide is planned for the user documentation,** with the steps on each system.
@@ -204,7 +204,7 @@ An engineer who prefers SSH can reach the gate machine as an ordinary `ssh` targ
 
 ```
 shell-gate target init lxd-host     # SSH: creates the key and prints the authorized_keys line
-                                    # on the server: create the user and add that line
+                                    # on the target: create the user and add that line
 shell-gate target add lxd-host      # SSH: first connection, confirm the host key fingerprint
 shell-gate target test lxd-host     # checks the target end to end
 ```
@@ -220,7 +220,7 @@ shell-gate target test lxd-host     # checks the target end to end
   | What failed | What it says |
   |---|---|
   | No connection | The target cannot be reached at that address and port |
-  | Host key does not match | The server's key changed; confirm it with `shell-gate target add` |
+  | Host key does not match | The target's key changed; confirm it with `shell-gate target add` |
   | Key refused | The `authorized_keys` line is missing for that user, or `from=` does not match the address the target sees, such as after a laptop moved to another network |
   | No `bash` 5 or newer in the list | Scripts cannot run on this target; it names each `bash` found, with its path and version, and how to install a newer one |
   | `sudo` refused | The `sudo` rule for the `run_as` user is missing or asks for a password |
