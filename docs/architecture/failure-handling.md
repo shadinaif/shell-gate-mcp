@@ -57,6 +57,8 @@ After the checks above pass, startup connects to every jump host the way `shell-
 | `config.yaml` saved again while `reload` runs | Content no check has seen is applied, or the copy differs from what was applied | `reload` writes the copy from the bytes it checked and names it to the server, which loads that copy, never `config.yaml`, as described in [configuration.md](configuration.md#applying-a-change) |
 | `shell-gate reload` with a broken `config.yaml` | The broken configuration is applied, or the server stops | Nothing changes: every problem is listed, and the running server keeps its configuration |
 | `pack install` or `pack update` with a pack that breaks a startup check | The pack installs, and the server refuses to start next time | Refused before the review, listing every problem; nothing is installed |
+| `pack install` with a shortened commit id | Git guesses, or the install fails with git's own error | Refused, asking for all 40 characters |
+| Git server refuses to fetch a commit by its id | The install fails, or fetches something else | The layer fetches the repository's branches and tags, checks the commit is among them, and says so in its output and the audit log |
 | `pack install` from a branch | The branch is installed | Refused: only a tag or a commit is accepted |
 | `pack install` with a taken name | The old pack is overwritten | Refused, naming the installed pack that holds the name |
 | `pack remove` while a local override names the pack | The pack is removed, and the next start fails on the leftover override | Refused, naming every override to delete first |

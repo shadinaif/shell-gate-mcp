@@ -428,14 +428,20 @@ Rejected by a person       2
 Expired, nobody decided    1
 Ignored approval answers   3   telegram user 99812 (not allowed)
 Refused connections        5   from 10.50.130.77 (not in allow_from)
+Dropped channel messages  41   telegram 41 (from outside the configured chat)
+Oversized requests         1   agent-vm 1 (largest 3.2 MB, limit 1 MB)
 Timed out or lost jobs     1
+Warnings                   2   the TLS certificate is an authority (2 times)
 ```
 
 - **Repeated denials of one command** show the agent trying, again and again, something the whitelist or a validator forbids.
 - **Requests for commands that do not exist** show the agent guessing at what it might be allowed to do.
 - **Refused calls** show the agent getting a call wrong, often a sign that the guidance or an argument's description needs work.
 - **Ignored approval answers and refused connections** show someone other than the agent trying the gate.
+- **Dropped channel messages,** counted from the hourly lines by channel, show that someone outside the chat has found the bot; a sudden rise is worth a look.
+- **Oversized requests,** by token with the largest size, show a client that holds a valid token and is broken or probing.
 - **Timed-out and lost jobs** show targets or commands in trouble.
+- **Warnings** from startup and `reload` are listed once each, with how many times they were given: TLS disabled, an old certificate, a certificate that can sign others, a loopback address, a jump host key that can run commands, and a `self` target that runs as the layer's own user.
 - **It only reads,** like the rest of `shell-gate log`, and sends no alerts. Alerts are on the [roadmap](../roadmap/alerts.md).
 
 ## Guidance for the agent
