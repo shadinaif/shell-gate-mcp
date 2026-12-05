@@ -178,6 +178,8 @@ Some work belongs on the gate machine itself, on files and tools that live there
     | The shared group | `groupadd` and `usermod` | `dseditgroup` |
     | The `sudo` rule | `/etc/sudoers.d/shell-gate` | The same file; macOS reads `/etc/sudoers.d` too |
 
+    The rule lets the layer's user run any command as the `run_as` user, with no password: `<layer user> ALL=(shellgate-local) NOPASSWD: ALL`. Every channel runs `env` and `/bin/sh` with a command line that changes with every job, so no narrower rule covers it; the boundary is the whitelist, as on an SSH target, and the rule gives the layer's user nothing beyond what `shellgate-local` can do. Startup checks it with `true`, which the same rule allows.
+
     On macOS, `sysadminctl -addUser` is not used: it makes a normal login user, shown on the login screen and in System Settings. On both systems the user gets a home folder, because commands start there. The tools the commands use may need their own setup for that user, which belongs with the packs.
 - **At startup,** the server checks that the `run_as` user exists and, for another user, that `sudo -n -u <user> true` works.
 - **A guide to isolating `self` commands,** planned for the user documentation, apart from these architecture docs. It is optional, and the layer checks nothing it describes. It covers:

@@ -73,7 +73,7 @@ shell-gate token revoke agent-vm
 - **Closed.** Every input schema sets `additionalProperties: false` at every level. A misspelled or unknown argument is rejected, never ignored.
 - **Typed.** Every argument has a type, and constrained values have a pattern or bounds. Anything that does not match is rejected before any code runs.
 - **Keyword-only in the Python code too.** Tool functions are declared as `def read_output(*, job_id: str, cursor: int = 1)`, so internal calls are as strict as calls from the agent.
-- **Objects are allowed, free-form objects are not.** An argument can be a JSON object, but always a typed model that lists every allowed key. A bare `dict` would accept any key and open a hole in the whitelist. Nesting stays shallow, one or two levels, and every field has a `description`, because that is what the agent reads to know what to send.
+- **Objects are allowed, free-form objects are not.** An argument can be a JSON object, but always a typed model that lists every allowed key, so a schema with `patternProperties` is refused. A bare `dict` would accept any key and open a hole in the whitelist. Nesting stays shallow, one or two levels, and every field has a `description`, because that is what the agent reads to know what to send.
 - **A nested object sent as a JSON string is rejected** with an explicit error, not parsed. Some clients occasionally send `"limits": "{\"cpu\": 2}"` instead of an object; the server stays strict.
 
 ### One schema per tool
