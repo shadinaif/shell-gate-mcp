@@ -6,32 +6,32 @@ The layer is a single MCP server. It has one process to start, stop and watch, o
 
 A second server makes sense only for a second environment with different stakes, such as production next to staging. Each would then have its own SSH keys, tokens, `commands/` and log.
 
-A client can connect when its address is in `allow_from`, normally the agent's machine's, it speaks the Streamable HTTP transport, and it can send a fixed `Authorization` header. Every client is given the same two things: the URL, `http://<gate machine address>:<port>/mcp`, or `https://` when TLS is on, and the header `Authorization: Bearer <token>`. Each client takes them its own way. The examples below follow each client's own documentation as of 2026-12-02 and are not tested by this project. Each keeps the token in the client's user-level settings, never in a file inside a project.
+A client can connect when its address is in `allow_from`, normally the agent's machine's, it speaks the Streamable HTTP transport, and it can send a fixed `Authorization` header. Every client is given the same two things: the URL, `http://<address>:<port>/mcp`, or `https://` when TLS is on, and the header `Authorization: Bearer <token>`. `<address>` is the one clients reach the layer at: the listen address, or on a cloud server whose provider maps a public address to a private one, that public address or a DNS name for it, as described in [topology.md](topology.md#where-the-server-listens). Each client takes them its own way. The examples below follow each client's own documentation as of 2026-12-02 and are not tested by this project. Each keeps the token in the client's user-level settings, never in a file inside a project.
 
 **Claude Code,** with a command:
 
 ```bash
-claude mcp add --scope user --transport http shell-gate http://<gate machine address>:<port>/mcp --header "Authorization: Bearer <token>"
+claude mcp add --scope user --transport http shell-gate http://<address>:<port>/mcp --header "Authorization: Bearer <token>"
 ```
 
 **Cursor,** in `~/.cursor/mcp.json`, never the project's `.cursor/mcp.json`, with the token read from an environment variable:
 
 ```json
-{"mcpServers": {"shell-gate": {"url": "http://<gate machine address>:<port>/mcp", "headers": {"Authorization": "Bearer ${env:SHELL_GATE_TOKEN}"}}}}
+{"mcpServers": {"shell-gate": {"url": "http://<address>:<port>/mcp", "headers": {"Authorization": "Bearer ${env:SHELL_GATE_TOKEN}"}}}}
 ```
 
 **VS Code,** in the user-level `mcp.json`, opened with **MCP: Open User Configuration**, with the token asked for once and stored by VS Code. Versions before 1.124 dropped fixed headers:
 
 ```json
 {"inputs": [{"type": "promptString", "id": "shell-gate-token", "description": "shell-gate token", "password": true}],
- "servers": {"shell-gate": {"type": "http", "url": "http://<gate machine address>:<port>/mcp", "headers": {"Authorization": "Bearer ${input:shell-gate-token}"}}}}
+ "servers": {"shell-gate": {"type": "http", "url": "http://<address>:<port>/mcp", "headers": {"Authorization": "Bearer ${input:shell-gate-token}"}}}}
 ```
 
 **Codex CLI,** in `~/.codex/config.toml`, with the token in the environment variable it names:
 
 ```toml
 [mcp_servers.shell-gate]
-url = "http://<gate machine address>:<port>/mcp"
+url = "http://<address>:<port>/mcp"
 bearer_token_env_var = "SHELL_GATE_TOKEN"
 ```
 
@@ -61,7 +61,9 @@ shell-gate token revoke agent-vm
 - **Revoking refuses new requests only.** The token's running jobs carry on, and its waiting jobs can still be approved; each request names the token that asked.
 - **Rotating** means creating a new token, updating the client and revoking the old one. There is no grace period in which both work. `token create` refuses a name that a token still in use holds, so keeping the name means revoking the old token first; the new one then takes over its jobs.
 - **No expiry:** a token works until it is revoked. Expiry is on the [roadmap](../roadmap/token-expiry.md). On a server, a leaked token therefore works from any address in `allow_from`, past the trusted IPs, such as any machine behind a listed home or office router, until it is revoked.
-- **Every refused request is logged,** with the address it came from, up to 60 a minute. Past that, the refusals are still made but not written one by one: when the minute ends, one line says how many more there were, from which addresses and why. A flood of refused connections then cannot fill the disk and stop every job through "no log, no run".
+- **A token's value is never written anywhere,** nor that of any `Authorization` header: not in the audit log, on the console or in an error message. A refused request is logged with its reason, a missing, unknown or revoked token, and a revoked token by its name; an unknown token is logged with nothing of it, since it is almost always a wrong one or an attack, and rarely a real token of another instance that does not belong in this one's log.
+- **Every connection or request refused before its token is accepted is logged,** with the address it came from, up to 60 a minute for each kind of refusal: a connection from an address outside `allow_from`, an `Origin` header, and a missing, unknown or revoked token. Past a kind's cap, the refusals are still made but not written one by one: when the minute ends, one line says how many more of that kind there were, and from which addresses. Calls made with a valid token and then denied or refused are logged in full, with no limit, as [configuration.md](configuration.md#the-audit-log-is-only-ever-appended-to) says. A flood of refused connections then cannot fill the disk and stop every job through "no log, no run".
+- **No MCP session.** The Streamable HTTP transport runs stateless: the server issues no `Mcp-Session-Id`, keeps no stream to resume, and offers no `GET` stream, so each request stands alone and is checked by its own token. The layer sends nothing on its own and asks the client nothing during a call, so nothing needs a session, and an answer lost with a dropped connection is found again with `list_jobs`, as described in [After a timeout](#after-a-timeout-check-before-retrying). A client that cancels a call in progress cannot reach it, so a cancelled `wait_job` waits out its `timeout_s` and answers a closed connection; it only reads, and a job stops only through `cancel_job`.
 - **On the agent's machine, the token goes into the client's user-level settings,** never into a file inside a project, which may be committed with it.
 - **The agent can read its own token,** because it runs where the client runs. That is accepted: the token allows only what the gate allows, and it is not an SSH key. Revoking it, or stopping the server, cuts the agent off.
 
@@ -272,7 +274,7 @@ cursor: 18408, done: true, truncated: false}
 - **A line cut at 4 KB ends with `[cut: N bytes]`,** giving its full length.
 - **Every block ends with `[end: line N]`,** naming its last line, or `[end: no lines]` when it holds none. A client may cut a long answer on its way to the model without saying so, so a block without its end line was cut after it left the server. The agent then reads again from the last line number it saw, with a smaller `max_lines`. No output line can be mistaken for it, since every output line starts with its number.
 - **What the answer is comes before the block, and where to carry on comes after it.** The job id, the decision, the state, the exit code and `lines` come first, so a cut never loses them. `cursor`, `done` and `truncated` come last, so a cut takes them away too, rather than leaving a `cursor` that claims a full page the agent never received.
-- **Why text and not an object per line:** on 100 lines of typical `apt` output, the numbered text is 9% larger than the bare lines, an array of strings 4%, and an object per line, such as `{"n": 18405, "stream": "stdout", "text": "..."}`, 60%. In tokens the gap is wider, because keys, quotes and braces each cost tokens of their own. The line numbers are worth their 9%: without them the agent counts, and gets it wrong. Claude Code's own file reader uses the same layout.
+- **Why text and not an object per line:** on 100 lines of typical `apt` output, the numbered text is 9% larger than the bare lines, an array of strings 4%, and an object per line, such as `{"n": 18405, "stream": "stdout", "text": "..."}`, 60%. In tokens the gap is wider, because keys, quotes and braces each cost tokens of their own. The line numbers are worth their 9%: without them the agent counts, and gets it wrong.
 
 ### How an answer is sent
 
