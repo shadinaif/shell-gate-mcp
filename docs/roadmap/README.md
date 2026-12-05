@@ -16,7 +16,7 @@ Nothing here is decided. An entry records an idea so it is not lost; the decided
 | [Alerts](alerts.md) | Telling a person when the events `shell-gate log --summary` counts happen, instead of waiting for them to look |
 | [Clients hosted by their vendors](hosted-clients.md) | Research into letting a client that runs on its vendor's servers, such as an assistant's web app, connect to the layer |
 | [A setting for the address clients use](client-address.md) | A setting naming the public address or DNS name clients use, when it differs from the listen address, for `tls init` and the client examples |
-| [Certificates from a certificate authority](authority-certificates.md) | Using a certificate from an authority, such as Let's Encrypt, in place of the one `tls init` makes |
+| [Certificates from a public certificate authority](authority-certificates.md) | Using a certificate from a public authority, such as Let's Encrypt, renewed by its own tool |
 | [Token expiry](token-expiry.md) | Client tokens that stop working on their own after a set time |
 | [Sharing jobs between tokens](sharing-jobs.md) | Letting a job started with one client token be followed or managed with another |
 | [Pack dependencies](pack-dependencies.md) | Python packages beyond the standard library for a pack's validators and helpers, installed with the pack |

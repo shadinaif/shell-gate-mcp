@@ -13,4 +13,5 @@ Records kept for their history. **Nothing here is a decision, a rule or a plan,*
 | [qa/round04.md](qa/round04.md) | The fourth review, and how each finding was settled |
 | [qa/round05.md](qa/round05.md) | The fifth review, after the layer was allowed to run on a Linux server, and how each finding was settled |
 | [qa/round06.md](qa/round06.md) | The sixth review, and how each finding was settled |
+| [qa/round07.md](qa/round07.md) | The seventh review, and how each finding was settled |
 | [public-server.md](public-server.md) | The impacts of letting the layer run on a Linux server, not only the laptop, and how each was settled |

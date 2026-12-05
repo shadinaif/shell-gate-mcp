@@ -115,16 +115,17 @@ Packs are installed, updated and removed with `shell-gate pack ...`, run by a pe
 
 ```
 shell-gate pack install https://github.com/example/packs@v0.1.0#lxd
-shell-gate pack install git@github.com:acme/docker-pack.git@3f2a9c1e...#docker
+shell-gate pack install git@github.com:acme/docker-pack.git@3f2a9c1e5b7d8a0c4e6f1a2b3c4d5e6f7a8b9c0d#docker
 shell-gate pack install ./my-packs#backup
 ```
 
 - **Only a tag or a commit.** A branch name is refused, because a branch moves and the same install would give different code on different days: `'main' is a branch; use a tag or a commit`.
 - **A tag is resolved to its commit,** and the commit is what gets recorded.
+- **A commit is given by its full 40-character id.** A shortened one is refused, `3f2a9c1e is a shortened commit id; give all 40 characters`, since git can fetch a single commit only by its full id.
 - **`#<pack name>` is required,** even for a repository of one pack, and must be listed in its `pack-catalog.yaml`: `#lxd is not in pack-catalog.yaml, which lists docker`, or `name a pack with #<name>: this repository holds lxd and backup`. Only the folder of that name is installed.
 - **A local path is the repository's root,** and its pack folder is copied into `commands/` and marked as local. A relative path, such as `./my-packs`, is turned into the full path before it is recorded, such as `/home/you/my-packs`, so `pack update` finds the same repository from any folder.
 - **`pack update` uses the source recorded in `packs.lock`,** `#<pack name>` included, and refuses a new version whose `pack-catalog.yaml` no longer lists the pack.
-- **Git runs with its risky features forced off,** whatever the person's own git configuration says, as the layer sets every SSH option that matters itself: only HTTPS and SSH URLs, or a local path for a local pack; no submodules; no Git LFS or other filters; no hooks; and only the one commit, fetched shallow, never the whole history. Each is set with `-c` on git's command line, so the rest of the person's configuration, such as their credentials for a private repository, still applies. A pack that needs a submodule or an LFS file arrives without it, and the checks before the review fail on what is missing.
+- **Git runs with its risky features forced off,** whatever the person's own git configuration says, as the layer sets every SSH option that matters itself: only HTTPS and SSH URLs, or a local path for a local pack; no submodules; no Git LFS or other filters; no hooks; and only the one commit, fetched shallow, never the whole history. Some git servers refuse to fetch a commit by its id unless it is the tip of a branch or tag; when one does, the layer falls back to fetching the repository's branches and tags, checks that the commit is among them, and checks it out, saying so in its output and in the audit log, with every other setting above still in force. Each is set with `-c` on git's command line, so the rest of the person's configuration, such as their credentials for a private repository, still applies. A pack that needs a submodule or an LFS file arrives without it, and the checks before the review fail on what is missing.
 
 **The lock file.** `commands/packs.lock` records every installed pack:
 

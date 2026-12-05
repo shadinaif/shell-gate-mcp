@@ -1,8 +1,8 @@
-# Certificates from a certificate authority
+# Certificates from a public certificate authority
 
-**The idea:** let the layer use a certificate from a certificate authority, such as Let's Encrypt, in place of the self-signed one `tls init` makes, so that clients trust it with no setup of their own.
+**The idea:** let the layer use a certificate from a public certificate authority, such as Let's Encrypt, renewed by that authority's own tool, so that clients trust it with no setup of their own.
 
-**Why it waits:** the first release uses only the certificate `tls init` makes, as [topology.md](../architecture/topology.md#tls) describes and decision 14 in [decisions.md](../architecture/decisions.md) records. Using an authority's certificate needs four answers first:
+**Why it waits:** the first release documents the certificate `tls init` makes, and accepts any other that passes the startup checks, such as one from a company's own authority, as [topology.md](../architecture/topology.md#tls) describes and decision 18 in [decisions.md](../architecture/decisions.md) records. A public authority's certificate needs four answers first:
 
 - **What startup checks:** such a certificate names a DNS name, not the listen address, which startup refuses today.
 - **Renewal while the server runs:** it lasts about 90 days and is renewed by a tool outside the layer, while the server reads the certificate again only when someone runs `shell-gate reload`, which such a tool does not do, and a server left on an expired certificate refuses every client.
