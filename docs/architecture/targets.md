@@ -225,7 +225,7 @@ shell-gate target test lxd-host     # checks the target end to end
   | No `bash` 5 or newer in the list | Scripts cannot run on this target; it names each `bash` found, with its path and version, and how to install a newer one |
   | `sudo` refused | The `sudo` rule for the `run_as` user is missing or asks for a password |
   | Shell not POSIX | The shell that parses the command line, the login shell over SSH, did not read a quoted test string exactly as the layer expects; it names the shell it found |
-  | `job_dir` unusable | The folder could not be created, is a link, belongs to another user, can be read by others, or no file can be created in it |
+  | `job_dir` unusable | The default folder could not be created, a folder the target sets does not exist, or the folder is a link, belongs to another user, can be read by others, or no file can be created in it |
 
 - **It does not check a pack's tools,** such as whether `lxc` is installed on the target. That belongs to the pack.
 - **It is run by a person, so it makes no job,** but every test is written to the audit log with its result.
