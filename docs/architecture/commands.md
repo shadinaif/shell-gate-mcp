@@ -235,7 +235,7 @@ validate: validate_args.py
 | `description` | Required. What the agent sees in `list_commands()`, in one line of at most 120 characters. Longer guidance goes in the arguments' descriptions. |
 | `execution` | Required. `auto` runs as soon as the agent asks; `manual` waits for a person to approve it. The engineer can change it locally, as described in [Local overrides](#local-overrides). |
 | `timeout_s` | Optional, a whole number of at least 1. After this many seconds of running the job is killed and ends as `timed_out`. Time spent waiting for approval does not count. When it is left out, the instance's default applies, as described in [configuration.md](configuration.md#defaults). |
-| `args` | Required. A JSON Schema for the arguments, with `additionalProperties: false` at every level. The loader refuses a schema that lacks it anywhere. Every `pattern` is matched with RE2, never Python's `re`: it runs inside the server on text the agent chooses, and RE2 never backtracks, so no pattern can stall the server. A pattern RE2 cannot compile, such as one with a lookaround or a back-reference, is refused. RE2 reads `\d` and `\w` as ASCII, as JSON Schema's JavaScript patterns do. Every argument's name matches `^[a-z][a-z0-9_]*$`, so it always makes a valid `ARG_` variable. |
+| `args` | Required. A JSON Schema for the arguments, with `additionalProperties: false` at every level. The loader refuses a schema that lacks it anywhere, and one that uses `patternProperties`, which would accept keys the schema never lists. Every `pattern` is matched with RE2, never Python's `re`: it runs inside the server on text the agent chooses, and RE2 never backtracks, so no pattern can stall the server. A pattern RE2 cannot compile, such as one with a lookaround or a back-reference, is refused. RE2 reads `\d` and `\w` as ASCII, as JSON Schema's JavaScript patterns do. Every argument's name matches `^[a-z][a-z0-9_]*$`, so it always makes a valid `ARG_` variable. |
 | `exec` | A single command, as a list. Exactly one of `exec` and `script` is required. |
 | `script` | The file name of a script, for multi-step commands. Exactly one of `exec` and `script` is required. |
 | `validate` | Optional. The file name of the command's argument validator, described in [validation.md](validation.md). |
@@ -298,6 +298,7 @@ On a `self` target, the same command line and script go to the `self` wrapper, r
 - **Inside the script, every variable is double-quoted:** `"$ARG_INSTANCE"`, never `$ARG_INSTANCE`.
 - **Every script starts with `set -euo pipefail`,** so the first failed step stops it. Without it, a failed snapshot would still go on to the upgrade.
 - **The script's output streams into the job's output, and its exit code becomes the job's exit code.**
+- **Nothing a script starts outlives it.** When the script exits, whatever it left running in the background is stopped, `TERM` then `KILL` after 10 seconds, before the job ends. Something meant to keep running, such as a service, is started through the system's own service manager, such as `systemctl start`.
 - **Scripts always run with `bash`.** Other interpreters are on the [roadmap](../roadmap/other-interpreters.md).
 - **The script is named in `command.yaml`,** as a plain file name inside the command's own folder, as described in [The files a command uses](#the-files-a-command-uses).
 
