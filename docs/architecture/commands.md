@@ -46,9 +46,9 @@ Together these make the pattern `^[a-z][a-z0-9-]*(\.[a-z][a-z0-9-]*)+$`. A name 
 
 - **A folder is either a command or a group, never both.** A command folder holds a `command.yaml`; a group folder holds only other folders. A folder with both is refused at startup.
 - **A namespace folder holds its `pack.yaml`,** its `_helpers/` if it has one, and folders. No other files.
-- **The only folder starting with `_` is `_helpers/`.** It is never a command, group or namespace, it is skipped when listing commands, and the name rules make it impossible to run. Any other folder starting with `_`, such as `_tests/`, is refused at startup and by `shell-gate pack install`: tests and anything else that does not run stay in the pack's repository, as described in [A pack's repository](#a-packs-repository).
-- **Only folders and regular files.** A symbolic link, a device, a socket or a pipe anywhere in `commands/`, or a file with more than one hard link, is refused at startup and by `shell-gate pack install`. A pack's script or validator can then never be a key or any other file outside the pack, sent to a target or hashed as something it is not.
-- **No compiled Python.** A `__pycache__/` folder or a `.pyc` file anywhere in `commands/`, `_helpers/` included, is refused at startup and by `shell-gate pack install`. Python would load one in place of its source, so a pack could run code that no review shows. Validators run with `python -B`, so the layer never writes one, as described in [validation.md](validation.md#the-contract).
+- **The only folder starting with `_` is `_helpers/`.** It is never a command, group or namespace, it is skipped when listing commands, and the name rules make it impossible to run. Any other folder starting with `_`, such as `_tests/`, is refused at startup and by `shell-gate pack install` and `pack update`: tests and anything else that does not run stay in the pack's repository, as described in [A pack's repository](#a-packs-repository).
+- **Only folders and regular files.** A symbolic link, a device, a socket or a pipe anywhere in `commands/`, or a file with more than one hard link, is refused at startup and by `shell-gate pack install` and `pack update`. A pack's script or validator can then never be a key or any other file outside the pack, sent to a target or hashed as something it is not.
+- **No compiled Python.** A `__pycache__/` folder or a `.pyc` file anywhere in `commands/`, `_helpers/` included, is refused at startup and by `shell-gate pack install` and `pack update`. Python would load one in place of its source, so a pack could run code that no review shows. Validators run with `python -B`, so the layer never writes one, as described in [validation.md](validation.md#the-contract).
 - **`_helpers/` lives only at the root of a namespace,** such as `commands/lxd/_helpers/`. A `_helpers/` anywhere else is refused at startup. See [validation.md](validation.md).
 
 ## Command packs
@@ -308,5 +308,5 @@ On a `self` target, the same command line and script go to the `self` wrapper, r
 
 Everything a command prints reaches the agent through answers of at most 32 KB, with lines over 4 KB cut, as described in [mcp-interface.md](mcp-interface.md#how-much-one-answer-holds). A command's author shapes its output for that:
 
-- **One record per line,** such as `lxc list --format csv`, or a `jq` step in a script, rather than one JSON document on a single line. A line over 32 KB can never be read whole through the gate.
+- **One record per line,** such as `lxc list --format csv`, or a `jq` step in a script, rather than one JSON document on a single line. A line close to 32 KB or longer may never be read whole through the gate, since an answer holds at most 32 KB, JSON and escapes included.
 - **Only what the agent needs.** Every line the agent reads stays in its context, so a quieter command, such as `apt-get -q`, costs it less on every later turn.

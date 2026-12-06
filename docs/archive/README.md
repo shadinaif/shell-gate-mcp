@@ -16,4 +16,6 @@ Records kept for their history. **Nothing here is a decision, a rule or a plan,*
 | [qa/round07.md](qa/round07.md) | The seventh review, and how each finding was settled |
 | [qa/round08.md](qa/round08.md) | The eighth review, and how each finding was settled |
 | [qa/round09.md](qa/round09.md) | The ninth review, and how each finding was settled |
+| [qa/round10.md](qa/round10.md) | The tenth review, and how each finding was settled |
+| [qa/round10-c7.md](qa/round10-c7.md) | The job process model proposed for round 10's C7, with every decision change, settled in a pull request of its own |
 | [public-server.md](public-server.md) | The impacts of letting the layer run on a Linux server, not only the laptop, and how each was settled |

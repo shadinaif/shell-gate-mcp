@@ -75,5 +75,5 @@ Every wrapper gives these results, whatever its protocol.
 ## Adding a protocol
 
 - **A new protocol brings its own wrapper,** which meets every part of the interface above: one command line, `bash` 5 found the same way, the same clean environment, a script that arrives whole, a detached command in its own group, `job_dir` and its checks, one tagged output file, framed streaming from a byte offset, one reader, surviving a broken channel and a restart, its own timer, the exit code from its file, stopping over a second channel with `kill_confirmed`, and the start-time check.
-- **It defines its channel and its second channel,** and where its `job_dir` lives.
+- **It defines its channel and its second channel,** and where its default `job_dir` lives.
 - **The tests that prove the interface run against every protocol's wrapper,** as described in [testing.md](testing.md), so a protocol that misses any part fails them.

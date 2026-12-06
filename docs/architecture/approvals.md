@@ -42,7 +42,8 @@ A channel brings each approval request to wherever the person is, and their answ
 - **Every request names the token that asked,** such as `from agent-vm`: the name the engineer gave it with `shell-gate token create`, which only the client holding that token can use. With several clients, the person can tell which one wants the command, and a request from a token they don't expect stands out. The `clientInfo` a client reports about itself when it connects is not shown, since anything holding the token could report anything.
 - **Every request shows the exact command, arguments and target** that will run, as plain text that the app never reads as formatting. The arguments are written by the agent, so nothing in them may make a request look like something else.
   - **Characters that cannot be seen,** such as control characters, zero-width spaces or right-to-left marks, are shown as escapes such as `\u202e`.
-  - **Each value is shown up to 300 characters,** with its full length when it is longer. A request cut that way has no Approve button in the channel: it is approved on the gate machine with `shell-gate approve`, after `shell-gate pending` shows it whole. Reject still works.
+  - **Each value is shown up to 300 characters,** with its full length when it is longer. Both count the characters of the value as the agent sent it, before any escape is shown, so the cut always falls on a whole character and never inside an escape, and the full length is in the value's own unit. An argument that is an array or an object is one value, shown as its compact JSON, the same text its `ARG_` variable gets, and cut as a whole. A request cut that way has no Approve button in the channel: it is approved on the gate machine with `shell-gate approve`, after `shell-gate pending` shows it whole. Reject still works.
+  - **A request too long for its app's message,** such as Telegram's 4,096 characters, is cut to fit, with a line saying it was cut and how much is missing, and has no Approve button either, even when no single value was cut. It is approved on the gate machine the same way, and Reject still works. Each channel's adapter knows its app's limit.
 - **Pluggable.** Each channel is an adapter behind one interface, so adding another app never changes the core.
 
 ### In the first release
@@ -90,7 +91,7 @@ approvals:
 ## While a job waits
 
 - **`run_command` answers at once,** with `decision: pending` and a reason that says where the request went, such as `waiting for approval on Telegram, Slack or the gate machine`.
-- **`wait_job` returns `pending_approval` while nobody has decided,** so the agent knows the job is still waiting rather than lost. Like any `wait_job`, it blocks until the job ends or its own timeout passes; a rejected or expired request has ended.
+- **`wait_job` returns `pending_approval` while nobody has decided,** so the agent knows the job is still waiting rather than lost. Like any `wait_job`, it blocks until the job ends or its `wait_s` passes; a rejected or expired request has ended.
 - **The agent can keep working.** Every job is independent: other commands run as usual, and other manual commands wait side by side.
 - **The agent can withdraw its request** with `cancel_job`. The job ends as `cancelled`, every channel's message about it is edited to say it was withdrawn by the agent, and its buttons stop working. Nothing limits how often an agent withdraws a request and sends it again: each one reaches the person as a new message, and a person who sees the same request come back revokes the token.
 - **A command's `timeout_s` starts when it begins running,** never while it waits for approval.
