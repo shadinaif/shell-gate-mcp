@@ -40,13 +40,18 @@ A throwaway OpenSSH server in a container, with a `shellgate` user, a `restrict,
 - A job runs, is followed and is cleaned up in a `job_dir` whose name contains a space.
 - The first job on a new `self` target, and on a new SSH target never tested, creates the default `job_dir`, readable only by its user, while a missing `job_dir` the target sets is never created: the job ends as `failed`, naming the folder.
 - A job whose target a reload removes, or whose `host` a restart changes, ends as `lost` with the matching reason once the layer needs a new channel, and a job followed over its open channel through such a reload ends as usual.
-- A command still running when its `timeout_s` passes, with the target out of the layer's reach, is stopped by the wrapper on the target.
+- A command still running when its `timeout_s` passes, with the target out of the layer's reach, is stopped by its keeper on the target.
 - A job that ended while the target was out of reach for longer than its `timeout_s` gets its real ending from one last look once the target is back, and one whose target never comes back ends as `timed_out` with `kill_confirmed: false`.
-- `cancel_job` and `timeout_s` really stop the command on the target, and `kill_confirmed` says so.
+- `cancel_job` and `timeout_s` really stop the command on the target, through its keeper, and `kill_confirmed` says so, for a command that ends on `TERM` and for one that ignores it and needs the `KILL`.
 - A job's command is still stopped, and an old reader still replaced, after the clock is stepped and after the time zone changes while it runs, and a stored id whose process has gone is never signalled.
 - A `shell-gate` command run with `HOME` pointing at another user's folder, as `sudo -u` may leave it, still uses the files of the user it runs as.
 - `shell-gate cancel` stops one job, and `cancel --all` every running and waiting job, the same way, each logged as the server's user, while `shell-gate jobs` lists them with every token's jobs. Run through `sudo`, `approve`, `reject`, `cancel` and every command that changes the instance log the `SUDO_USER` beside the server's user.
-- A script that leaves a process in the background has it stopped when it exits, before its `exit` file is written, and the job ends with the script's own exit code.
+- A script that leaves a process in the background has it stopped when it exits, before its `exit` record is written, and the job ends with the script's own exit code, with every line it printed on both streams kept.
+- A job's keeper, taggers and command run on after its first channel is closed, while a reader on a new channel picks the output up from its offset, and the `exit` record is written whole, never seen half-written by a reader.
+- A command killed with `KILL` from outside, as the out-of-memory killer does, ends as `failed`, naming the signal, not as `lost`.
+- A keeper killed while its command runs is reported by the next reader; 30 seconds after the deadline the layer stops the command's group through a stopper and the job ends as `timed_out`, and a `cancel_job` sent meanwhile stops the group the same way. A job whose keeper and command are both gone ends as `lost`, saying `the job's keeper was killed`, and one whose `job` record holds another boot id, saying `the target rebooted`.
+- A keeper paused past its deadline, as a sleeping machine pauses it, stops the job as `timed_out` as soon as it runs again, since it counts the deadline by the wall clock; and with the gate machine's clock set ahead of the target's by more than 30 seconds, a job still runs to its deadline by the target's clock.
+- `target test` fails with its own line on a target that ends a session's processes when the session closes, as `KillUserProcesses=yes` does, and passes on one that does not.
 - A script really arrives whole, and runs detached, and a connection that drops while it is sent never runs half of it.
 
 These run on Linux CI. The container is only test equipment, never a way of running the layer.
