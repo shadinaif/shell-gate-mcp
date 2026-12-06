@@ -217,7 +217,7 @@ shell-gate cancel --all
 ```
 
 - **`shell-gate jobs` lists every running and waiting job,** of every token, one line each: its id, state, command, target, how long ago it was requested, the token that asked, and its arguments, shown escaped as in `shell-gate pending`. It changes nothing.
-- **`shell-gate cancel <job id>` stops one job the way `cancel_job` does:** a running job gets `TERM` over a second channel, then `KILL` 10 seconds later, and ends as `cancelled` with `kill_confirmed`; a waiting one is withdrawn, its channel messages edited. It prints the job's final state once it has one.
+- **`shell-gate cancel <job id>` stops one job the way `cancel_job` does:** a running job is stopped through its keeper over a second channel, `TERM` then `KILL` 10 seconds later, and ends as `cancelled` with `kill_confirmed`; a waiting one is withdrawn, its channel messages edited. It prints the job's final state once it has one.
 - **`shell-gate cancel --all` does that for every running and waiting job,** and prints each one's final state.
 - **The agent learns who stopped it:** its job ends as `cancelled`, with the reason `cancelled on the gate machine`.
 - **Each cancel is logged as the server's user,** with the person who used `sudo`, if any, like a decision from `shell-gate approve`.
@@ -374,12 +374,12 @@ When the server stops, by a restart, a crash or a logout, its channels to its jo
 | `denied` | The gate refused it before it could run, with the reason: the command does not exist, its pack is refused, it is broken or disabled, the target is not allowed for it, the token has as many active jobs as its limit allows, or its validator said no. It ends at once, has no output, and never counts towards the token's active jobs |
 | `running` | Started: its channel to the target is still being opened, with `connecting: true` in its status, or its command is running there |
 | `succeeded` | Finished with exit code 0 |
-| `failed` | Ended with a non-zero exit code, or could not start, such as when its target could not be reached, with the reason and no exit code |
+| `failed` | Ended with a non-zero exit code, or by a signal no stop asked for, such as the out-of-memory killer's, which it names, or could not start, such as when its target could not be reached, with the reason and no exit code |
 | `cancelled` | Stopped by `cancel_job` or `shell-gate cancel`, withdrawn by either before approval, changed while it waited for approval, or still waiting when the server stopped |
 | `timed_out` | Killed after reaching the command's `timeout_s` |
-| `lost` | The job started, but the layer could not learn how it ended: the command left no exit code, ended by something else such as the out-of-memory killer or a reboot, or its target was removed or changed while it ran, as described in [wrappers.md](wrappers.md#surviving-the-layer). |
+| `lost` | The job started, but the layer could not learn how it ended: no `exit` record was written and neither the command's keeper nor any of its processes is left, with `the target rebooted` or `the job's keeper was killed`, or its target was removed or changed while it ran, as described in [wrappers.md](wrappers.md#ending-and-stopping) |
 
-A job that was stopped while it ran, `cancelled` or `timed_out`, also says in `kill_confirmed` whether the layer saw the command end, as described in [wrappers.md](wrappers.md#ending-and-stopping).
+A job that was stopped while it ran, `cancelled` or `timed_out`, also says in `kill_confirmed` whether the command's keeper, or a stopper, saw every process of its group end, as described in [wrappers.md](wrappers.md#ending-and-stopping).
 
 A denied request becomes a job that ends at once as `denied`, with no output, so its id works in every job tool and in `list_jobs`. A refused call, an error, never becomes a job; it is written to the audit log as one line, with no job id.
 
