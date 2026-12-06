@@ -4,6 +4,6 @@
 
 **Why it waits:** the first release does not support such clients, as [mcp-interface.md](../architecture/mcp-interface.md#one-server) describes. Supporting them raises questions that need research first:
 
-- **Signing in:** such clients sign in with OAuth, or with a fixed header that the vendor must allow, while the layer gives each client a fixed token, as decision 24 in [decisions.md](../architecture/decisions.md) records.
+- **Signing in:** such clients sign in with OAuth, or with a fixed header that the vendor must allow, while the layer gives each client a fixed token, as decision 26 in [decisions.md](../architecture/decisions.md) records.
 - **Where they connect from:** the vendor's network, which every customer of that vendor shares, so `allow_from` would admit them all.
 - **What the vendor sees:** every command, argument and output would pass through the vendor's servers.
