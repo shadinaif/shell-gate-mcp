@@ -13,8 +13,9 @@ Both are written to the audit log, each with what was wrong, and `shell-gate log
 
 - **A missing key, or one that does not match `^[a-z0-9][a-z0-9-]*$` with 4 to 64 characters,** is an error, and the checks below do not run.
 - **A key the token has not used** is reserved for this call, and the checks below run as usual. If they end in an error, the key is freed, since an error makes no job; any other ending keeps it for the job it made.
-- **A key the token used for the same `cmd`, `args` and `target`, as sent,** runs no check again: the call answers with that request's job as it stands now, with `repeat: true` and when it was requested. While that request is still in its checks, the repeat waits for them, which end within the first call's own 30-second budget, and then answers with the job they made, or the error they found.
+- **A key the token used for the same `cmd`, `args` and `target`** runs no check again: the call answers with that request's job as it stands now, with `repeat: true` and when it was requested. While that request is still in its checks, the repeat waits for them, which end within the first call's own 30-second budget, and then answers with the job they made, or the error they found.
 - **A key the token used for a different call** is an error naming that call's job, and the checks below do not run.
+- **"The same" means:** `args` are compared as JSON values, so key order and spacing never matter, a number equals the same number however it is written, and a value of another type never equals it, so `true` never equals `1`; `target` is compared as sent, so one left out matches only one left out, whatever `default_target` says.
 
 1. **Name** (error). `cmd` follows every name rule in [commands.md](commands.md), checked one by one so a refusal names the rule that was broken.
 2. **Folder** (denial). The name maps to its folder, `lxd.snapshots.create` to `commands/lxd/snapshots/create/`, which must exist and hold a `command.yaml`; otherwise the command does not exist. A valid name contains no `/` and no part made of dots, so the path can never leave `commands/`: tricks like `cmd="../../etc"` fail the name check.
