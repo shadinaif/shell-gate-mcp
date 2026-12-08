@@ -35,7 +35,7 @@ MCP client  ──MCP over HTTP──▶  layer: check name, args, validator, ex
             ◀──────────────────── output, followed by job id ◀──────────────────────
 ```
 
-1. The agent calls `run_command(cmd=..., args={...}, target=...)` on the MCP server.
+1. The agent calls `run_command(cmd=..., args={...}, request_key=..., target=...)` on the MCP server.
 2. The layer runs every check in [validation.md](validation.md), writes the request to the audit log, and starts a job.
 3. The job runs the command on the chosen target: over SSH with the layer's own key for that target, or on the gate machine itself for a `self` target.
 4. The output is stored in the job's folder on the gate machine. The agent follows it with the job tools in [mcp-interface.md](mcp-interface.md).

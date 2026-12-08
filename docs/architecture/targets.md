@@ -66,7 +66,7 @@ They sit in the instance's configuration file, described in [configuration.md](c
 
 ## Choosing a target
 
-- **`run_command` takes an optional `target`,** a target's name: `run_command(cmd="lxd.restart-instance", args={"instance": "web"}, target="lxd-host")`.
+- **`run_command` takes an optional `target`,** a target's name: `run_command(cmd="lxd.restart-instance", args={"instance": "web"}, request_key="restart-web-k3f9", target="lxd-host")`.
 - **Leaving `target` out means `default_target`.** With no `default_target` set, a call without `target` is refused: `no target given and no default_target set`.
 - **The target must be in the command's allowed group.** A known target outside it is refused, naming the targets that are allowed: `target 'backup-box' is not allowed for lxd.restart-instance; allowed: lxd-host`. That holds for `default_target` too: if it is not allowed for the command, the call is refused rather than sent somewhere else.
 - **The agent asks per command.** `describe_command(cmds=[...])` returns the targets that command may run on, with their descriptions, worked out from its group. `list_commands()` marks a command that may run nowhere as `no-target`.

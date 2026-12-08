@@ -63,7 +63,7 @@ shell-gate token revoke agent-vm
 - **No expiry:** a token works until it is revoked. Expiry is on the [roadmap](../roadmap/token-expiry.md). On a server, a leaked token therefore works from any address in `allow_from`, past the trusted IPs, such as any machine behind a listed home or office router, until it is revoked.
 - **A token's value is never written anywhere,** nor that of any `Authorization` header: not in the audit log, on the console or in an error message. A refused request is logged with its reason, a missing, unknown or revoked token, and a revoked token by its name; an unknown token is logged with nothing of it, since it is almost always a wrong one or an attack, and rarely a real token of another instance that does not belong in this one's log.
 - **Every connection or request refused before its token is accepted is logged,** with the address it came from, up to 60 a minute for each kind of refusal: a connection from an address outside `allow_from`, an `Origin` header, and a missing, unknown or revoked token. Past a kind's cap, the refusals are still made but not written one by one: when the minute ends, one line says how many more of that kind there were, and from which addresses. Calls made with a valid token and then denied or refused are logged in full, with no limit, as [configuration.md](configuration.md#the-audit-log-is-only-ever-appended-to) says. A flood of refused connections then cannot fill the disk and stop every job through "no log, no run".
-- **No MCP session.** The Streamable HTTP transport runs stateless: the server issues no `Mcp-Session-Id`, keeps no stream to resume, and offers no `GET` stream, so each request stands alone and is checked by its own token. The layer sends nothing on its own and asks the client nothing during a call, so nothing needs a session, and an answer lost with a dropped connection is found again with `list_jobs`, as described in [After a timeout](#after-a-timeout-check-before-retrying). A client that cancels a call in progress cannot reach it, so a cancelled `wait_job` waits out the `wait_s` it was given, at most 30 seconds, and answers a closed connection; it only reads, and a job stops only through `cancel_job`.
+- **No MCP session.** The Streamable HTTP transport runs stateless: the server issues no `Mcp-Session-Id`, keeps no stream to resume, and offers no `GET` stream, so each request stands alone and is checked by its own token. The layer sends nothing on its own and asks the client nothing during a call, so nothing needs a session, and an answer lost with a dropped connection is found again with `list_jobs`, as described in [After a timeout](#after-a-timeout-the-same-key-returns-the-same-job). A client that cancels a call in progress cannot reach it, so a cancelled `wait_job` waits out the `wait_s` it was given, at most 30 seconds, and answers a closed connection; it only reads, and a job stops only through `cancel_job`.
 - **On the agent's machine, the token goes into the client's user-level settings,** never into a file inside a project, which may be committed with it.
 - **The agent can read its own token,** because it runs where the client runs. That is accepted: the token allows only what the gate allows, and it is not an SSH key. Revoking it, or stopping the server, cuts the agent off.
 
@@ -136,14 +136,14 @@ describe_command(cmds=["lxd.restart-instance"]) →
 
 ### Starting a command
 
-`run_command(cmd=..., args={...}, target=..., wait_s=..., tail=...)` runs every check in [validation.md](validation.md), starts the job, waits up to `wait_s` seconds for it to end, and replies with the job id, the decision and where the job stands. `target` is optional and names a target; leaving it out means the instance's default target, as described in [targets.md](targets.md).
+`run_command(cmd=..., args={...}, request_key=..., target=..., wait_s=..., tail=...)` looks up its request key, runs every check in [validation.md](validation.md), starts the job, waits up to `wait_s` seconds for it to end, and replies with the job id, the decision and where the job stands. `request_key` is required and names this one action, as described in [After a timeout](#after-a-timeout-the-same-key-returns-the-same-job). `target` is optional and names a target; leaving it out means the instance's default target, as described in [targets.md](targets.md).
 
 ```
-run_command(cmd="lxd.create-snapshot", args={"instance": "web"})
+run_command(cmd="lxd.create-snapshot", args={"instance": "web"}, request_key="snapshot-web-q7m2")
   → {job_id: "j-0143", decision: "allowed", status: "succeeded", exit_code: 0, duration_s: 4, lines: 3, tail: "1  ...\n3  ...\n[end: line 3]"}
-run_command(cmd="lxd.restart-instance", args={"instance": "web"})
+run_command(cmd="lxd.restart-instance", args={"instance": "web"}, request_key="restart-web-k3f9")
   → {job_id: "j-0144", decision: "allowed", status: "running", elapsed_s: 5, lines: 2, last_output_s_ago: 1}
-run_command(cmd="lxd.list-instances", args={}, tail=200)
+run_command(cmd="lxd.list-instances", args={}, request_key="list-instances-1", tail=200)
   → {job_id: "j-0150", decision: "allowed", status: "succeeded", exit_code: 0, duration_s: 1, lines: 13, tail: "1  NAME   STATE    IPV4 ...\n...\n[end: line 13]"}
 ```
 
@@ -155,13 +155,18 @@ run_command(cmd="lxd.list-instances", args={}, tail=200)
 - **A manual command answers `pending` at once,** whatever `wait_s` says: nobody approves in seconds.
 - **Every command answers the same way.** Nothing in `command.yaml` changes how `run_command` answers: a quick command ends within `wait_s`, and a slow one returns its running status, in the same shape. Every job, however quick, has a job id, a folder and audit log lines, so `read_output` and `wait_job` can read it again.
 
-#### After a timeout: check before retrying
+#### After a timeout: the same key returns the same job
 
-A client may give up, or the connection drop, after the job has started but before the answer arrives. The agent then has no job id, and a plain retry would run the command a second time, such as restarting an instance twice.
+A client may give up, or the connection drop, after the job has started but before the answer arrives. A timeout does not tell the agent whether its call ran, so a retry is a second, valid request, and without a key the layer would run the command a second time, such as restarting an instance twice.
 
-- **`run_command`'s description tells the agent what to do:** after a timeout or a dropped connection, call `list_jobs(statuses=["succeeded", "running", "pending_approval"])` before trying again, and follow the job it finds rather than starting another.
-- **The layer does not guess.** It cannot tell a retry from a deliberate repeat, such as a second restart on purpose, so it runs every call it is given.
-- **A duplicate of a manual command shows itself:** the person sees two approval requests for the same command, and can reject the second.
+- **Every `run_command` carries a `request_key`,** chosen by the agent for one action: 4 to 64 characters, lowercase letters, digits and hyphens, starting with a letter or a digit, such as `restart-web-k3f9`, what the action is followed by a short tail of its own. A key belongs to the token's name, as its jobs do.
+- **Resending the same call with the same key never runs it twice.** Before any check, the layer looks the key up and reserves it in one step. A key used before for the same `cmd`, `args` and `target`, as sent, answers with that request's job as it stands now, waiting up to `wait_s` as a new call would, with `repeat: true` and when it was requested; while that request is still in its checks, the repeat waits for them, which end within the first call's own 30-second budget, and then answers the same way, so every id it hands out is a job the job tools know.
+- **A key used before for a different call is an error,** naming that call's job, so a reused key can never run something else.
+- **The same call meant as a new run takes a new key.** A reused key returns the old job, saying when it was requested, so an agent that reused one by mistake sees it at once and sends a new key.
+- **A key stays taken as long as its job's folder is kept,** as described in [configuration.md](configuration.md#cleaning-up-job-folders). A denied job keeps its key, so resending the same call returns the same denial; an error frees the key, since an error makes no job.
+- **`run_command`'s description gives the one rule:** a new key for every new action, and the same key only when resending the same call after a timeout or a dropped connection. After a timeout it also asks the agent to check `list_jobs(statuses=["succeeded", "running", "pending_approval"])` before sending anything new.
+- **A key is written by the agent, not handed out by a tool.** A key written into the call travels with it, so resending the same call, what an agent most naturally does after a timeout, resends the key too. A tool that handed out keys would cost a turn before every command and invite a new key on every retry, and a UUID from the agent is often a well-known example repeated, and tells a person reading the log nothing.
+- **The one slip the layer cannot catch** is the same call resent with a new key, which it cannot tell from a deliberate repeat. The rule in the description and the check of `list_jobs` keep it rare, a duplicate manual command shows itself as a second approval request the person can reject, and `shell-gate log --summary` counts repeats and conflicts by token, so an agent that keeps getting keys wrong shows up.
 
 `decision` is `allowed`, `pending` (waiting for approval) or `denied`. A denial always carries the reason, so the agent knows why and does not retry blindly, and a job id: the request becomes a job that ends at once as `denied`, so the agent can report the id, and the person finds the denial with `shell-gate log --job`:
 
@@ -189,14 +194,14 @@ A client may give up, or the connection drop, after the job has started but befo
 
 ```
 list_jobs(statuses=["running", "pending_approval"]) →
-{"jobs":"j-7f3a9c  running  lxd.apt-upgrade  lxd-host  4m ago  {\"instance\":\"web\"}
-j-21c0de  pending_approval  lxd.restart-instance  lxd-host  1m ago  {\"instance\":\"db\"}","more":false}
+{"jobs":"j-7f3a9c  running  lxd.apt-upgrade  lxd-host  4m ago  upgrade-web-2  {\"instance\":\"web\"}
+j-21c0de  pending_approval  lxd.restart-instance  lxd-host  1m ago  restart-db-x8p1  {\"instance\":\"db\"}","more":false}
 
 cancel_job(job_id="j-7f3a9c") →
 {"status":"cancelled","duration_s":251,"lines":8412,"kill_confirmed":true}
 ```
 
-- **`list_jobs` gives one line per job,** newest first: its id, state, command, target, how long ago it was requested, and its arguments as compact JSON, as text for the same reason the listings are. The arguments let the agent tell a restart of `web` from a restart of `db` when it looks for a call whose answer it lost. Each argument's value, an array or an object as a whole, is cut at 300 characters, counted before any escaping, with its full length.
+- **`list_jobs` gives one line per job,** newest first: its id, state, command, target, how long ago it was requested, its request key, and its arguments as compact JSON, as text for the same reason the listings are. The arguments let the agent tell a restart of `web` from a restart of `db` when it looks for a call whose answer it lost. Each argument's value, an array or an object as a whole, is cut at 300 characters, counted before any escaping, with its full length.
 - **`statuses` filters by one or more job states,** from the states listed in [Job states](#job-states). Left out, every state is listed.
 - **`since_m` lists only the jobs requested in the last `since_m` minutes,** from 1 to 86,400, which is 60 days. Left out, it sets no time limit.
 - **5 jobs unless `limit` asks for another number,** up to 100, and `more` says whether there were older ones. Only jobs whose folders are still kept are listed, as described in [configuration.md](configuration.md#cleaning-up-job-folders).
@@ -295,20 +300,20 @@ Every answer is one MCP text block holding compact JSON, and nothing else:
 A refused call costs the agent the error it reads and, above all, the turn of every retry. So a refusal says everything that is wrong at once, briefly:
 
 ```
-run_command(cmd="lxd.restart-instance", args={"instanse": "Web_1"}, target="lab")  → isError: true
+run_command(cmd="lxd.restart-instance", args={"instanse": "Web_1"}, request_key="restart-web-k3f9", target="lab")  → isError: true
 {"errors":["args: unknown argument 'instanse'; allowed: instance","args: missing required argument 'instance'","target: unknown target 'lab'; known: lxd-host, lxd-lab"]}
 ```
 
 - **Every problem found, in one answer,** up to 10, as startup reports every problem rather than the first. An agent that fixed one argument per retry would pay a turn for each.
 - **One line each, at most 300 characters,** written by the layer: which field is wrong and what is allowed. It never repeats the whole arguments or the schema, as a JSON Schema library's own message can for a large object. A list of allowed values that does not fit ends with `and 42 more`, so the cut is said, never silent.
 - **A tool result with `isError: true`,** holding one text block of compact JSON like every other answer, so clients treat it as a failed call.
-- **An error is a mistake in the call; a denial is the gate saying no.** An error means the call does not fit the tool's contract, such as an unknown argument, `args` larger than the command's size limit, failing its schema or holding a NUL or a lone surrogate, or a target that does not exist: the agent fixes the call. A denial means the call was well formed and the gate refused it: the command does not exist, its pack is refused, it is broken or disabled, the target is not allowed for it, the token already has as many active jobs as its limit allows, or its validator said no. `run_command` then answers normally with `decision: denied`, its reason and the id of a job that ends at once as `denied`; an error makes no job. Which check gives which is listed in [validation.md](validation.md#the-checks-in-order).
+- **An error is a mistake in the call; a denial is the gate saying no.** An error means the call does not fit the tool's contract, such as an unknown argument, a missing request key or one the token already used for a different call, `args` larger than the command's size limit, failing its schema or holding a NUL or a lone surrogate, or a target that does not exist: the agent fixes the call. A denial means the call was well formed and the gate refused it: the command does not exist, its pack is refused, it is broken or disabled, the target is not allowed for it, the token already has as many active jobs as its limit allows, or its validator said no. `run_command` then answers normally with `decision: denied`, its reason and the id of a job that ends at once as `denied`; an error makes no job. Which check gives which is listed in [validation.md](validation.md#the-checks-in-order).
 - **Both are written to the audit log,** each with what was wrong, so an agent that keeps getting a call wrong shows up as clearly as one that keeps asking for something forbidden.
 - **Errors in the MCP protocol itself,** such as an unknown tool or malformed JSON, stay the SDK's JSON-RPC errors.
 - **An answer that shows the agent does not know the gate carries a `hint`:** a `cmd` that breaks the name rules, such as `ls -la`, a command that does not exist, and an unknown `pack`. The agent may never have received the instructions, so the hint says what it most likely got wrong, gives the flow, and points to the full guide:
 
   ```
-  run_command(cmd="ls -la", args={})  → isError: true
+  run_command(cmd="ls -la", args={}, request_key="list-files-1")  → isError: true
   {"errors":["cmd: 'ls -la' is not a command name"],"hint":"shell-gate runs only named commands from installed packs, on the targets set up for them; anything else is outside this gate. Flow: list_packs → list_commands → describe_command → run_command → wait_job. For the full guide, call load_instructions."}
   ```
 
@@ -336,7 +341,7 @@ A 15-minute upgrade that prints 20,000 lines costs about 30 status answers of so
 A typical run:
 
 ```
-run_command(cmd="lxd.restart-instance", args={"instance": "web"})  → {job_id: "j-0142", decision: "allowed", status: "running", elapsed_s: 5, lines: 2, last_output_s_ago: 1}
+run_command(cmd="lxd.restart-instance", args={"instance": "web"}, request_key="restart-web-k3f9")  → {job_id: "j-0142", decision: "allowed", status: "running", elapsed_s: 5, lines: 2, last_output_s_ago: 1}
 wait_job(job_id="j-0142")    → {status: "running", elapsed_s: 35, lines: 12, last_output_s_ago: 4}
 wait_job(job_id="j-0142")    → {status: "succeeded", exit_code: 0, duration_s: 41, lines: 47, tail: "28  ...the last 20...\n[end: line 47]"}
 ```
@@ -388,7 +393,7 @@ A denied request becomes a job that ends at once as `denied`, with no output, so
 Everything below lives in the instance's storage folder, described in [configuration.md](configuration.md#storage).
 
 - **One folder per job,** with `request.json` (the call as the agent sent it), `output.jsonl` (every output line, with its stream and sequence number, and none for a denied job) and `result.json` (the final state, exit code and duration, and the approval decision if there was one).
-- **One append-only audit log,** which the layer never touches except to add an entry, as described in [configuration.md](configuration.md#the-audit-log-is-only-ever-appended-to), with one line per event, each carrying the job id: the request, every approval step as described in [approvals.md](approvals.md), the start, and the final state. A denial is a job too, with its one line; a refused call makes no job, and its line carries no job id. Every `shell-gate` command that changes the instance, such as a pack install or a new token, writes a line of its own, as described in [configuration.md](configuration.md#the-audit-log-is-only-ever-appended-to). The request's line records the time, the client's token name, command, arguments, target, decision, the hash of the `command.yaml` that was used, the pack's name and version, a hash of the whole pack folder, and the effective execution, saying whether a local override set it. For an SSH target it also records the host key fingerprint and the SSH settings that applied. If a command is edited later, the log still shows exactly which definition ran.
+- **One append-only audit log,** which the layer never touches except to add an entry, as described in [configuration.md](configuration.md#the-audit-log-is-only-ever-appended-to), with one line per event, each carrying the job id: the request, every approval step as described in [approvals.md](approvals.md), the start, and the final state. A denial is a job too, with its one line; a refused call makes no job, and its line carries no job id. Every `shell-gate` command that changes the instance, such as a pack install or a new token, writes a line of its own, as described in [configuration.md](configuration.md#the-audit-log-is-only-ever-appended-to). The request's line records the time, the client's token name, its request key, command, arguments, target, decision, the hash of the `command.yaml` that was used, the pack's name and version, a hash of the whole pack folder, and the effective execution, saying whether a local override set it. For an SSH target it also records the host key fingerprint and the SSH settings that applied. If a command is edited later, the log still shows exactly which definition ran.
 
 The agent can read job output through the tools, but it can never edit or delete the job folders or the audit log.
 
@@ -432,6 +437,7 @@ Ignored approval answers   3   telegram user 99812 (not allowed)
 Refused connections        5   from 10.50.130.77 (not in allow_from)
 Dropped channel messages  41   telegram 41 (from outside the configured chat)
 Oversized requests         1   agent-vm 1 (largest 3.2 MB, limit 1 MB)
+Request keys               3   agent-vm 2 repeated, 1 used for a different call
 Timed out or lost jobs     1
 Warnings                   2   the TLS certificate is an authority (2 times)
 ```
@@ -442,6 +448,7 @@ Warnings                   2   the TLS certificate is an authority (2 times)
 - **Ignored approval answers and refused connections** show someone other than the agent trying the gate.
 - **Dropped channel messages,** counted from the hourly lines by channel, show that someone outside the chat has found the bot; a sudden rise is worth a look.
 - **Oversized requests,** by token with the largest size, show a client that holds a valid token and is broken or probing.
+- **Repeated and conflicting request keys,** by token, show an agent resending calls after timeouts, which is expected now and then, or reusing keys by mistake, a sign that the guidance on keys needs work.
 - **Timed-out and lost jobs** show targets or commands in trouble.
 - **Warnings** from startup and `reload` are listed once each, with how many times they were given: TLS disabled, an old certificate, a certificate that can sign others, a loopback address, a jump host key that can run commands, and a `self` target that runs as the layer's own user.
 - **It only reads,** like the rest of `shell-gate log`, and sends no alerts. Alerts are on the [roadmap](../roadmap/alerts.md).
@@ -452,7 +459,7 @@ The server teaches the agent how to use it through the MCP `instructions` it sen
 
 - **Any MCP client gets it,** with nothing to install: connecting is enough.
 - **It ships with the server,** so it always describes the tools the server actually has.
-- **What it teaches:** finding a command with `list_packs` first and then `list_commands(pack=...)`; following a job with `wait_job` until it ends; that `pending` means a person is deciding, so the agent waits rather than asking again; that a denial is final, and the agent does not rephrase its way around it; how to pick a target with `describe_command`; and when to stop and ask the person.
+- **What it teaches:** finding a command with `list_packs` first and then `list_commands(pack=...)`; following a job with `wait_job` until it ends; that `pending` means a person is deciding, so the agent waits rather than asking again; that a denial is final, and the agent does not rephrase its way around it; how to pick a target with `describe_command`; and when to stop and ask the person; and the one rule for request keys, a new key for every new action and the same key only when resending the same call after a timeout.
 - **It is paid for on every turn,** so it stays short. Claude Code, for example, defers MCP tools by default: at the start of a session the model gets only the tool names and the server's `instructions`, and a tool's full definition loads when the model looks it up. The instructions are the one text the model always has, even in a session that never uses the gate. Claude Code cuts instructions and upfront tool descriptions at 4,096 characters.
 - **The instructions hold at most 2,000 characters,** the most important first: when to use the gate, the flow in one line, `list_packs`, `list_commands(pack=...)`, `describe_command(cmds=[...])`, `run_command`, `wait_job`, the rules that matter most, and one line for a client that loads tools on demand, worded for any client: `If your client loads tools on demand, load all of this server's tools in one search.`
 - **The load-on-demand line is kept on purpose.** In Claude Code, which loads MCP tools on demand, it saves the several turns of loading the tools one at a time, each re-sending the whole context, for about 25 tokens a turn. A client that loads every tool upfront pays those tokens for nothing, which is far less than one turn saved.
