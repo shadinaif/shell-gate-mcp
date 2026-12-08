@@ -2,12 +2,19 @@
 
 ## The checks, in order
 
-Every `run_command(cmd=..., args={...})` passes these checks in this order. A failure ends the checks in one of two ways:
+Every `run_command(cmd=..., args={...}, request_key=...)` first has its request key looked up, and then passes these checks in this order. A failure ends the checks in one of two ways:
 
 - **An error,** when the call does not fit the tool's contract: the agent made a mistake in the call itself and can fix it. The call answers with `isError: true` and every problem found, as described in [mcp-interface.md](mcp-interface.md#how-a-refused-call-answers).
 - **A denial,** when the call is well formed and the gate says no. The call answers normally with `decision: denied`, the reason and a job id: the request becomes a job that ends at once as `denied`, with no output, which never counts towards the token's active jobs. An error makes no job.
 
 Both are written to the audit log, each with what was wrong, and `shell-gate log --summary` counts them apart.
+
+**Before the checks: the request key.** Every call carries a `request_key`, chosen by the agent for one action, as described in [mcp-interface.md](mcp-interface.md#after-a-timeout-the-same-key-returns-the-same-job). Before any check, the layer looks it up among the keys of the token's name and reserves it, in one step, so two calls with one key can never both start a job:
+
+- **A missing key, or one that does not match `^[a-z0-9][a-z0-9-]*$` with 4 to 64 characters,** is an error, and the checks below do not run.
+- **A key the token has not used** is reserved for this call, and the checks below run as usual. If they end in an error, the key is freed, since an error makes no job; any other ending keeps it for the job it made.
+- **A key the token used for the same `cmd`, `args` and `target`, as sent,** runs no check again: the call answers with that request's job as it stands now, with `repeat: true` and when it was requested. While that request is still in its checks, the repeat waits for them, which end within the first call's own 30-second budget, and then answers with the job they made, or the error they found.
+- **A key the token used for a different call** is an error naming that call's job, and the checks below do not run.
 
 1. **Name** (error). `cmd` follows every name rule in [commands.md](commands.md), checked one by one so a refusal names the rule that was broken.
 2. **Folder** (denial). The name maps to its folder, `lxd.snapshots.create` to `commands/lxd/snapshots/create/`, which must exist and hold a `command.yaml`; otherwise the command does not exist. A valid name contains no `/` and no part made of dots, so the path can never leave `commands/`: tricks like `cmd="../../etc"` fail the name check.
