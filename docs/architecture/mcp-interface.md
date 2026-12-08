@@ -160,11 +160,11 @@ run_command(cmd="lxd.list-instances", args={}, request_key="list-instances-1", t
 A client may give up, or the connection drop, after the job has started but before the answer arrives. A timeout does not tell the agent whether its call ran, so a retry is a second, valid request, and without a key the layer would run the command a second time, such as restarting an instance twice.
 
 - **Every `run_command` carries a `request_key`,** chosen by the agent for one action: 4 to 64 characters, lowercase letters, digits and hyphens, starting with a letter or a digit, such as `restart-web-k3f9`, what the action is followed by a short tail of its own. A key belongs to the token's name, as its jobs do.
-- **Resending the same call with the same key never runs it twice.** Before any check, the layer looks the key up and reserves it in one step. A key used before for the same `cmd`, `args` and `target`, as sent, answers with that request's job as it stands now, waiting up to `wait_s` as a new call would, with `repeat: true` and when it was requested; while that request is still in its checks, the repeat waits for them, which end within the first call's own 30-second budget, and then answers the same way, so every id it hands out is a job the job tools know.
-- **A key used before for a different call is an error,** naming that call's job, so a reused key can never run something else.
+- **Resending the same call with the same key never runs it twice.** Before any check, the layer looks the key up and reserves it in one step. A key used before for the same `cmd`, `args` and `target` answers with that request's job as it stands now, waiting up to `wait_s` as a new call would, with `repeat: true` and when it was requested; while that request is still in its checks, the repeat waits for them, which end within the first call's own 30-second budget, and then answers the same way, so every id it hands out is a job the job tools know.
+- **A key used before for a different call is an error,** naming that call's job, so a reused key can never run something else. `args` are compared as JSON values, so key order and spacing never matter, a number equals the same number however it is written, and a value of another type never equals it, so `true` never equals `1`; `target` is compared as sent, so one left out matches only one left out, whatever `default_target` says.
 - **The same call meant as a new run takes a new key.** A reused key returns the old job, saying when it was requested, so an agent that reused one by mistake sees it at once and sends a new key.
 - **A key stays taken as long as its job's folder is kept,** as described in [configuration.md](configuration.md#cleaning-up-job-folders). A denied job keeps its key, so resending the same call returns the same denial; an error frees the key, since an error makes no job.
-- **`run_command`'s description gives the one rule:** a new key for every new action, and the same key only when resending the same call after a timeout or a dropped connection. After a timeout it also asks the agent to check `list_jobs(statuses=["succeeded", "running", "pending_approval"])` before sending anything new.
+- **`run_command`'s description gives the one rule,** and the instructions do not repeat it: a new key for every new action, and the same key only when resending the same call after a timeout or a dropped connection. After a timeout it also asks the agent to check `list_jobs(statuses=["succeeded", "running", "pending_approval"])` before sending anything new.
 - **A key is written by the agent, not handed out by a tool.** A key written into the call travels with it, so resending the same call, what an agent most naturally does after a timeout, resends the key too. A tool that handed out keys would cost a turn before every command and invite a new key on every retry, and a UUID from the agent is often a well-known example repeated, and tells a person reading the log nothing.
 - **The one slip the layer cannot catch** is the same call resent with a new key, which it cannot tell from a deliberate repeat. The rule in the description and the check of `list_jobs` keep it rare, a duplicate manual command shows itself as a second approval request the person can reject, and `shell-gate log --summary` counts repeats and conflicts by token, so an agent that keeps getting keys wrong shows up.
 
@@ -300,7 +300,7 @@ Every answer is one MCP text block holding compact JSON, and nothing else:
 A refused call costs the agent the error it reads and, above all, the turn of every retry. So a refusal says everything that is wrong at once, briefly:
 
 ```
-run_command(cmd="lxd.restart-instance", args={"instanse": "Web_1"}, request_key="restart-web-k3f9", target="lab")  → isError: true
+run_command(cmd="lxd.restart-instance", args={"instanse": "Web_1"}, request_key="restart-web1-p9x1", target="lab")  → isError: true
 {"errors":["args: unknown argument 'instanse'; allowed: instance","args: missing required argument 'instance'","target: unknown target 'lab'; known: lxd-host, lxd-lab"]}
 ```
 
@@ -341,7 +341,7 @@ A 15-minute upgrade that prints 20,000 lines costs about 30 status answers of so
 A typical run:
 
 ```
-run_command(cmd="lxd.restart-instance", args={"instance": "web"}, request_key="restart-web-k3f9")  → {job_id: "j-0142", decision: "allowed", status: "running", elapsed_s: 5, lines: 2, last_output_s_ago: 1}
+run_command(cmd="lxd.restart-instance", args={"instance": "web"}, request_key="restart-web-m4t2")  → {job_id: "j-0142", decision: "allowed", status: "running", elapsed_s: 5, lines: 2, last_output_s_ago: 1}
 wait_job(job_id="j-0142")    → {status: "running", elapsed_s: 35, lines: 12, last_output_s_ago: 4}
 wait_job(job_id="j-0142")    → {status: "succeeded", exit_code: 0, duration_s: 41, lines: 47, tail: "28  ...the last 20...\n[end: line 47]"}
 ```
@@ -379,7 +379,7 @@ When the server stops, by a restart, a crash or a logout, its channels to its jo
 | `denied` | The gate refused it before it could run, with the reason: the command does not exist, its pack is refused, it is broken or disabled, the target is not allowed for it, the token has as many active jobs as its limit allows, or its validator said no. It ends at once, has no output, and never counts towards the token's active jobs |
 | `running` | Started: its channel to the target is still being opened, with `connecting: true` in its status, or its command is running there |
 | `succeeded` | Finished with exit code 0 |
-| `failed` | Ended with a non-zero exit code, or by a signal no stop asked for, such as the out-of-memory killer's, which it names, or could not start, such as when its target could not be reached, with the reason and no exit code |
+| `failed` | Ended with a non-zero exit code, or by a signal no stop asked for, such as the out-of-memory killer's, which it names, or could not start, such as when its target could not be reached or its connection broke before the command started, with the reason and no exit code |
 | `cancelled` | Stopped by `cancel_job` or `shell-gate cancel`, withdrawn by either before approval, changed while it waited for approval, or still waiting when the server stopped |
 | `timed_out` | Killed after reaching the command's `timeout_s` |
 | `lost` | The job started, but the layer could not learn how it ended: no `exit` record was written and neither the command's keeper nor any of its processes is left, with `the target rebooted` or `the job's keeper was killed`, or its target was removed or changed while it ran, as described in [wrappers.md](wrappers.md#ending-and-stopping) |
@@ -459,7 +459,7 @@ The server teaches the agent how to use it through the MCP `instructions` it sen
 
 - **Any MCP client gets it,** with nothing to install: connecting is enough.
 - **It ships with the server,** so it always describes the tools the server actually has.
-- **What it teaches:** finding a command with `list_packs` first and then `list_commands(pack=...)`; following a job with `wait_job` until it ends; that `pending` means a person is deciding, so the agent waits rather than asking again; that a denial is final, and the agent does not rephrase its way around it; how to pick a target with `describe_command`; and when to stop and ask the person; and the one rule for request keys, a new key for every new action and the same key only when resending the same call after a timeout.
+- **What it teaches:** finding a command with `list_packs` first and then `list_commands(pack=...)`; following a job with `wait_job` until it ends; that `pending` means a person is deciding, so the agent waits rather than asking again; that a denial is final, and the agent does not rephrase its way around it; how to pick a target with `describe_command`; and when to stop and ask the person. The rule for request keys sits in `run_command`'s description alone, where the agent reads it as it writes a call.
 - **It is paid for on every turn,** so it stays short. Claude Code, for example, defers MCP tools by default: at the start of a session the model gets only the tool names and the server's `instructions`, and a tool's full definition loads when the model looks it up. The instructions are the one text the model always has, even in a session that never uses the gate. Claude Code cuts instructions and upfront tool descriptions at 4,096 characters.
 - **The instructions hold at most 2,000 characters,** the most important first: when to use the gate, the flow in one line, `list_packs`, `list_commands(pack=...)`, `describe_command(cmds=[...])`, `run_command`, `wait_job`, the rules that matter most, and one line for a client that loads tools on demand, worded for any client: `If your client loads tools on demand, load all of this server's tools in one search.`
 - **The load-on-demand line is kept on purpose.** In Claude Code, which loads MCP tools on demand, it saves the several turns of loading the tools one at a time, each re-sending the whole context, for about 25 tokens a turn. A client that loads every tool upfront pays those tokens for nothing, which is far less than one turn saved.
