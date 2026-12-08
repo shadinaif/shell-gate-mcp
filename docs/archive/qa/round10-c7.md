@@ -8,6 +8,8 @@ Decision numbers and line numbers in this file are as they were when round 10 st
 
 Status: each section below is `proposed` until it is discussed, then `agreed` or `changed`, with what changed.
 
+**Settled:** the design and every decision change below were applied as proposed, in decisions 57, 59, 61-66 and 74 as numbered after round 10, which were 55, 57, 59-64 and 72 here, and in `wrappers.md`, `failure-handling.md`, `mcp-interface.md`, `targets.md`, `testing.md` and `topology.md`. One part changed: the look 30 seconds after the deadline stops a job only when its keeper is gone, and leaves a running keeper to keep the deadline by its own clock, so a gate machine whose clock runs ahead of the target's never cuts a job short. The open points were settled as proposed: `USR1` for a stop, the keeper's check once a second, the stopper's 15 seconds and the backup's 30 seconds; `exit` is described by its fields, its format left to the code; macOS and anything else that ends a session's processes is found by `target test` closing a test job's channel, as is a missing `mkfifo`.
+
 ## Why it keeps coming back
 
 Each round fixed the one consequence it found, on top of round 2's settlement that "the wrapper writes `exit`":
@@ -39,7 +41,7 @@ Round 2's settlement is the root. It assumed that the part of the wrapper on the
 
 ## The design
 
-Status: proposed.
+Status: agreed.
 
 Every protocol's wrapper is one piece of `bash` with four roles, each with one job. Every role but the keeper runs on a channel and may end with it; the keeper never touches a channel.
 
@@ -119,7 +121,7 @@ macOS, BusyBox and a real SSH target, the `self` scope under systemd, and a lapt
 
 ## Changes to the decisions
 
-Status: proposed. Each entry gives the parts that change; the rest of the entry stays.
+Status: agreed. Each entry gives the parts that change; the rest of the entry stays.
 
 ### 55. A command runs detached under a keeper, in a process group of its own, on every target
 
