@@ -1,0 +1,7 @@
+description: Ignore TERM and run until killed.
+execution: auto
+args:
+  type: object
+  additionalProperties: false
+  properties: {}
+script: stubborn.sh

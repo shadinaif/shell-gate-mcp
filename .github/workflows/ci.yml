@@ -1,0 +1,36 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  linux:
+    name: Unit and integration tests, quality (Linux)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - name: Install the OpenSSH server the integration tests start for themselves
+        run: sudo apt-get update && sudo apt-get install -y openssh-server
+      - name: Make the separate run_as user for the self target
+        run: scripts/test-user.sh
+      - name: Give this user a systemd manager of its own, as lingering does on a server
+        run: |
+          sudo loginctl enable-linger "$USER"
+          echo "XDG_RUNTIME_DIR=/run/user/$(id -u)" >> "$GITHUB_ENV"
+      - name: Run tox
+        run: uvx --with tox-uv tox
+
+  macos:
+    name: Unit and wrapper interface tests (macOS)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - name: Install bash 5, which a Mac target needs
+        run: brew install bash
+      - name: Make the separate run_as user for the self target
+        run: scripts/test-user.sh
+      - name: Run the tests, with macOS's own sshd as the SSH target
+        run: uvx --with tox-uv tox -e py312 -- --cov-fail-under=0

@@ -1,0 +1,5 @@
+name: other
+version: 1.2.0
+description: A second pack in the same repository.
+authors: [shell-gate-mcp tests]
+license: MIT

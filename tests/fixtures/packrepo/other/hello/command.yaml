@@ -1,0 +1,7 @@
+description: Say hello.
+execution: auto
+args:
+  type: object
+  additionalProperties: false
+  properties: {}
+exec: [echo, hello]

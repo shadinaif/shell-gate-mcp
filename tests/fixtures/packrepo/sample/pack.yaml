@@ -1,0 +1,7 @@
+name: sample
+version: 0.1.0
+description: Harmless commands that use every feature of a pack once.
+authors: [shell-gate-mcp tests]
+license: Apache-2.0
+homepage: https://example.test/packs
+validator_env: [SAMPLE_PROTECTED]

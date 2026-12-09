@@ -1,0 +1,29 @@
+name: Release check
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+jobs:
+  linux:
+    name: End-to-end check (Linux, over the runner's network address)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - run: sudo apt-get update && sudo apt-get install -y openssh-server
+      - run: scripts/test-user.sh
+      - name: Run the scripted client against the runner's own address
+        run: uv run --group test python scripts/release_check.py --address "$(hostname -I | awk '{print $1}')"
+
+  macos:
+    name: End-to-end check (macOS, at 127.0.0.1)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - run: brew install bash
+      - run: scripts/test-user.sh
+      - name: Run the scripted client on the runner itself
+        run: uv run --group test python scripts/release_check.py --address 127.0.0.1

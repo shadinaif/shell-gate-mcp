@@ -1,0 +1,11 @@
+description: Print the environment the command gets.
+execution: auto
+args:
+  type: object
+  additionalProperties: false
+  properties:
+    note:
+      type: string
+      maxLength: 100
+      description: Any text, to see how it arrives.
+script: env.sh

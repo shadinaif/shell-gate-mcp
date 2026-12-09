@@ -1,0 +1,7 @@
+description: Leave a process running in the background, print on both streams, then exit 3.
+execution: auto
+args:
+  type: object
+  additionalProperties: false
+  properties: {}
+script: background.sh

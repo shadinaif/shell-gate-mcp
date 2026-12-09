@@ -1,0 +1,13 @@
+description: Print a name that its validator accepts.
+execution: auto
+args:
+  type: object
+  additionalProperties: false
+  required: [name]
+  properties:
+    name:
+      type: string
+      pattern: '^[a-z][a-z0-9-]{0,62}$'
+      description: A name that is not protected.
+exec: [echo, '{name}']
+validate: check.py

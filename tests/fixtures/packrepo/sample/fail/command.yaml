@@ -1,0 +1,13 @@
+description: Print to both streams, then exit with the code given.
+execution: auto
+args:
+  type: object
+  additionalProperties: false
+  required: [code]
+  properties:
+    code:
+      type: integer
+      minimum: 0
+      maximum: 125
+      description: The exit code.
+script: fail.sh

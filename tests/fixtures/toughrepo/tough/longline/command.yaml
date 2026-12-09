@@ -1,0 +1,13 @@
+description: Print one line of the length given.
+execution: auto
+args:
+  type: object
+  additionalProperties: false
+  required: [length]
+  properties:
+    length:
+      type: integer
+      minimum: 1
+      maximum: 1000000
+      description: How many characters.
+script: longline.sh

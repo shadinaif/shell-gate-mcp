@@ -1,0 +1,23 @@
+description: Print a list and an object given as JSON.
+execution: auto
+args:
+  type: object
+  additionalProperties: false
+  required: [items]
+  properties:
+    items:
+      type: array
+      maxItems: 50
+      items:
+        type: string
+        pattern: '^[a-z0-9-]{1,40}$'
+      description: The names to print.
+    opts:
+      type: object
+      additionalProperties: false
+      properties:
+        verbose:
+          type: boolean
+          description: Print more.
+      description: Options.
+script: items.sh

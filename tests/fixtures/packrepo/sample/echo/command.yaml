@@ -1,0 +1,12 @@
+description: Print the text given.
+execution: auto
+args:
+  type: object
+  additionalProperties: false
+  required: [text]
+  properties:
+    text:
+      type: string
+      maxLength: 40000
+      description: The text to print.
+exec: [echo, '{text}']

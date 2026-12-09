@@ -1,0 +1,17 @@
+description: Print numbered lines on both streams, with a pause between them.
+execution: auto
+args:
+  type: object
+  additionalProperties: false
+  required: [count, pause]
+  properties:
+    count:
+      type: integer
+      minimum: 1
+      maximum: 100000
+      description: How many lines to print.
+    pause:
+      type: string
+      pattern: '^[0-9]+(\.[0-9]+)?$'
+      description: Seconds to wait between lines, such as 0.1.
+script: ticker.sh

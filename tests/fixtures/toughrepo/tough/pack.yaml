@@ -1,0 +1,5 @@
+name: tough
+version: 0.1.0
+description: Commands that misbehave on purpose, to prove the wrapper interface.
+authors: [shell-gate-mcp tests]
+license: Apache-2.0

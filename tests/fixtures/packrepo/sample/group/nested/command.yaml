@@ -1,0 +1,7 @@
+description: Do nothing, from inside a group.
+execution: auto
+args:
+  type: object
+  additionalProperties: false
+  properties: {}
+exec: ['true']
