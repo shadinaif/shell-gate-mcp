@@ -1,0 +1,69 @@
+[project]
+name = "shell-gate-mcp"
+version = "0.1.0.dev0"
+description = "A gate, not a shell: your AI agent runs only the commands you defined, with keys it never sees."
+readme = "README.md"
+license = "Apache-2.0"
+license-files = ["LICENSE", "NOTICE"]
+requires-python = ">=3.12"
+classifiers = [
+    "Operating System :: POSIX :: Linux",
+    "Operating System :: MacOS",
+    "Programming Language :: Python :: 3",
+]
+dependencies = [
+    "cryptography>=44",
+    "google-re2>=1.1",
+    "jsonschema>=4.23",
+    "mcp>=1.20,<2",
+    "psutil>=6",
+    "ruamel.yaml>=0.18",
+    "starlette>=0.40",
+    "uvicorn>=0.30",
+]
+
+[project.optional-dependencies]
+telegram = ["httpx>=0.27"]
+slack = ["slack_sdk>=3.33", "aiohttp>=3.10"]
+
+[project.scripts]
+shell-gate = "shell_gate.cli:main"
+
+[dependency-groups]
+test = [
+    "aiohttp>=3.10",
+    "httpx>=0.27",
+    "pytest>=8",
+    "pytest-asyncio>=0.24",
+    "pytest-cov>=6",
+    "slack_sdk>=3.33",
+]
+quality = [
+    "flake8>=7",
+    "flake8-quotes>=3.4",
+    "isort>=5.13",
+    "mypy>=1.13",
+    "pycodestyle>=2.12",
+    "pylint>=3.3",
+    "pytest>=8",
+    "slack_sdk>=3.33",
+    "aiohttp>=3.10",
+    "types-jsonschema",
+    "types-psutil",
+]
+
+[build-system]
+requires = ["hatchling>=1.26"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["shell_gate"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+testpaths = ["tests"]
+
+[tool.coverage.run]
+patch = ["subprocess"]
+parallel = true

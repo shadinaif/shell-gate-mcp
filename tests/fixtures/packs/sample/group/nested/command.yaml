@@ -1,0 +1,14 @@
+description: A command inside a group.
+execution: auto
+args:
+  type: object
+  additionalProperties: false
+  properties:
+    flag:
+      type: boolean
+      description: A flag.
+    items:
+      type: array
+      items: {type: string}
+      description: Some items.
+script: run.sh

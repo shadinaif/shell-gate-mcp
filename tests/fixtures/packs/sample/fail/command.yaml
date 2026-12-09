@@ -1,0 +1,7 @@
+description: Fail with exit code 3 and a reason on stderr.
+execution: auto
+args:
+  type: object
+  additionalProperties: false
+  properties: {}
+script: fail.sh

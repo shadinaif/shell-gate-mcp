@@ -1,0 +1,13 @@
+description: Print a word the validator accepts.
+execution: auto
+args:
+  type: object
+  additionalProperties: false
+  required: [word]
+  properties:
+    word:
+      type: string
+      pattern: '^[a-z]{1,20}$'
+      description: Any word but a protected one.
+exec: [echo, '{word}']
+validate: validate_args.py

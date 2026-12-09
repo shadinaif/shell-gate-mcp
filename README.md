@@ -10,9 +10,11 @@ The commands are yours to define, for any server you can reach over SSH, in comm
 
 ## Status
 
-Planning. The first release will run on Linux and macOS. There is no code yet: the repository holds the architecture docs that the code will be built from.
+The first release is built, for Linux and macOS, and not yet published. What the code decided on its own, the changes the architecture needs to match it, and what has not run yet, such as the CI on macOS, are in [docs/implementation/decisions.md](docs/implementation/decisions.md).
 
 ## Documentation
+
+How to install, set up and use it is in the [user guide](docs/guide/README.md).
 
 All decisions and rules live in [docs/architecture/](docs/architecture/README.md). If a decision is not written there, it has not been made.
 

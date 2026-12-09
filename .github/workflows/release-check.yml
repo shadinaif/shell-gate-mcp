@@ -1,0 +1,29 @@
+name: Release check
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+jobs:
+  linux:
+    name: End-to-end on Linux, over the runner's network address
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - run: sudo apt-get update && sudo apt-get install -y openssh-server
+      - run: uv sync --all-groups --all-extras
+      - name: scripted MCP client
+        run: uv run python scripts/release_check.py --address "$(hostname -I | awk '{print $1}')"
+
+  macos:
+    name: End-to-end on macOS, at 127.0.0.1
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - run: brew install bash
+      - run: uv sync --all-groups --all-extras
+      - name: scripted MCP client
+        run: uv run python scripts/release_check.py --address 127.0.0.1

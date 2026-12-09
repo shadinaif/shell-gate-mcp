@@ -1,0 +1,29 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  linux:
+    name: Linux, every check
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - name: OpenSSH server for the integration tests
+        run: sudo apt-get update && sudo apt-get install -y openssh-server
+      - name: tox
+        run: uvx --with tox-uv tox -p auto
+
+  macos:
+    name: macOS, the wrapper interface on its own ps, kill and bash
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - name: bash 5 from Homebrew
+        run: brew install bash
+      - name: tests
+        # Coverage is enforced on Linux, where every line but the few marked macOS-only runs.
+        run: uvx --with tox-uv tox -e py312 -- --cov-fail-under=0

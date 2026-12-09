@@ -1,0 +1,7 @@
+description: Print a line once a person approves.
+execution: manual
+args:
+  type: object
+  additionalProperties: false
+  properties: {}
+exec: [echo, approved]

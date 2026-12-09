@@ -1,0 +1,6 @@
+name: sample
+version: 0.1.0
+description: The engine's test pack, using every feature once.
+authors: [shell-gate-mcp]
+license: Apache-2.0
+validator_env: [SAMPLE_PROTECTED]

@@ -1,0 +1,13 @@
+description: Print a word.
+execution: auto
+timeout_s: 30
+args:
+  type: object
+  additionalProperties: false
+  required: [text]
+  properties:
+    text:
+      type: string
+      pattern: '^[a-z0-9 -]{1,40}$'
+      description: The text to print.
+exec: [echo, '{text}']
