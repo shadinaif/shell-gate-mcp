@@ -1,4 +1,5 @@
 """Tests for `shell-gate log`: the readable view, its filters, rotated files, following, and the summary."""
+# pylint: disable=unused-argument
 import asyncio
 import gzip
 import json
@@ -52,7 +53,7 @@ def test_rotated_files_are_read_oldest_first(tmp_path):
 def test_readable_lines_show_a_jobs_story(tmp_path):
     """Verify one readable line per event, with the arguments shown escaped."""
     lines = [
-        readable(entry('requested', job='j-0142', cmd='sample.echo', args={'text': 'hi‮'}, target='here',
+        readable(entry('requested', job='j-0142', cmd='sample.echo', args={'text': 'hi\u202e'}, target='here',
                        execution='manual', execution_override=False)),
         readable(entry('sent', 1, job='j-0142', channels=['telegram', 'slack'])),
         readable(entry('answer_ignored', 2, job='j-0142', channel='telegram', user='99812', reason='not allowed')),

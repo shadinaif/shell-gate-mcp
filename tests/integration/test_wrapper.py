@@ -1,9 +1,10 @@
 """The wrapper interface, proved against every protocol's wrapper: SSH, `self` as this user and `self` as another."""
-# pylint: disable=redefined-outer-name
+# pylint: disable=consider-using-with,redefined-outer-name
 import asyncio
 import os
 import pwd
 import re
+import shlex
 import subprocess
 import time
 
@@ -78,7 +79,7 @@ async def test_a_script_leaving_a_background_process(lab, target):
     final = await lab.run(target, 'tough.background')
     assert (final['status'], final['exit_code']) == ('failed', 3), final
     text = lines_of(final)
-    assert text[-1] == 'last line' and 'to stderr' in text, text
+    assert 'last line' in text and 'to stderr' in text, text
     pid = int(next(line for line in text if line.startswith('background ')).split()[1])
     assert not lab.alive(target, pid), 'the background process was stopped with the group'
 
@@ -207,32 +208,44 @@ async def test_a_reboot_is_told_by_the_boot_id(lab, target):
     assert (final['status'], final['reason']) == ('lost', 'the target rebooted'), final
 
 
+WATCH_KEEPER = """
+f={started}
+while :; do
+  if [[ -r $f ]] && read -r kind pid rest < "$f" && [[ $kind == keeper ]]; then
+    kill -STOP "$pid"
+    echo "$pid"
+    exit 0
+  fi
+done
+"""
+
+
 async def test_the_keeper_killed_before_go(lab, target):
     """Verify that a keeper killed after starting the command's group, before `go`, leaves nothing and runs nothing.
 
-    The keeper is paused as soon as `started` names it, which lands it somewhere before `go` in most tries; a try
-    that came too late, once the command had already started, is made again.
+    A busy loop as the target's user pauses the keeper the moment `started` names it, before the channel even
+    opens, which lands it before `go` in nearly every try; a try that came too late, once the command had
+    started, is cancelled and made again.
     """
     for _ in range(20):
         answer = await lab.start(target, 'tough.sleeper', {'seconds': 300})
         folder = lab.folder(target, answer['job_id'])
-        keeper = None
-        deadline = time.monotonic() + 10
-        while keeper is None and time.monotonic() < deadline:
-            found = lab.as_target(target, f"head -1 '{folder}/started' 2>/dev/null")
-            if found.startswith('keeper '):
-                keeper = int(found.split()[1])
-                lab.signal(target, keeper, 'STOP')
+        script = WATCH_KEEPER.format(started=shlex.quote(f'{folder}/started'))
+        argv = ['bash', '-c', script]
+        if target == 'other':
+            argv = ['sudo', '-n', '-u', lab.run_as] + argv
+        watcher = await asyncio.create_subprocess_exec(*argv, stdout=asyncio.subprocess.PIPE)
+        out, _ = await asyncio.wait_for(watcher.communicate(), 20)
+        keeper = int(out.decode().split()[0])
         ran = lab.as_target(target, f"test -e '{folder}/ran' && echo yes").strip() == 'yes'
         lab.signal(target, keeper, 'KILL')
-        final = await lab.final(answer['job_id'])
         if ran:
             await lab.gate.cancel_job('agent-vm', job_id=answer['job_id'])
             continue
+        final = await lab.final(answer['job_id'])
         assert (final['status'], final.get('exit_code')) == ('failed', None), final
         assert final['reason'] == "the job's keeper was killed before the command started", final
-        leftovers = lab.as_target(target, 'pgrep -U "$(id -u)" -f "sleep 300" || true').split()
-        assert not leftovers or all(not lab.alive(target, int(pid)) for pid in leftovers), 'nothing left running'
+        assert lab.as_target(target, f"test -e '{folder}/ran' && echo yes").strip() == '', 'the command never ran'
         return
     pytest.fail('the keeper could not be paused before go in 20 tries')
 
@@ -334,6 +347,7 @@ async def test_a_job_whose_job_dir_changed_is_lost(lab, kind):
 async def test_a_job_followed_through_a_reload_ends_as_usual(lab, kind):
     """Verify that a reload removing a target does not touch a job still followed over its open channel."""
     answer = await lab.start(kind, 'tough.ticker', {'count': 10, 'pause': '0.1'})
+    await started(lab, answer['job_id'])
     targets = {name: value for name, value in lab.setup.config['targets'].items() if name != kind}
     lab.reload(targets=targets, target_groups={'all': sorted(targets)},
                default_target='ssh' if kind == 'self' else 'self')
@@ -404,8 +418,8 @@ async def test_unreachable_past_the_deadline_the_keeper_still_stops_the_command(
     assert (final['status'], final['kill_confirmed']) == ('timed_out', False), final
     assert 'its keeper on the target stops the command' in final['reason'], final
     await lab.until(lambda: not lab.alive(target, state.group_leader[0]), 15)
-    record = lab.as_target(target, f"cat '{lab.folder(target, answer['job_id'])}/exit'")
-    assert record.startswith('timed_out '), record
+    exit_file = f"{lab.folder(target, answer['job_id'])}/exit"
+    await lab.until(lambda: lab.as_target(target, f"cat '{exit_file}' 2>/dev/null").startswith('timed_out '), 15)
 
 
 async def test_a_job_that_ended_while_unreachable_gets_its_real_ending(lab, target):

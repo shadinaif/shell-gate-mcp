@@ -1,5 +1,5 @@
 """The real server, started as `shell-gate serve`: TLS, `allow_from`, tokens, limits, reload, restart and commands."""
-# pylint: disable=redefined-outer-name
+# pylint: disable=consider-using-with,redefined-outer-name
 import json
 import os
 import shutil
@@ -58,6 +58,7 @@ class Served:
         if self.token is None:
             done = self.cli('token', 'create', 'agent-vm')
             self.token = next(word for word in done.stdout.split() if len(word) >= 43)
+        before = len(events(self.setup.storage, 'serving'))
         self.process = subprocess.Popen(
             [sys.executable, '-m', 'shell_gate', '--config', str(self.setup.paths.config), 'serve'],
             stdout=self.console.open('a'), stderr=subprocess.STDOUT)
@@ -67,7 +68,7 @@ class Served:
         while time.monotonic() < deadline:
             if self.process.poll() is not None:
                 return self
-            if events(self.setup.storage, 'serving'):
+            if len(events(self.setup.storage, 'serving')) > before:
                 return self
             time.sleep(0.05)
         raise AssertionError(f'the server did not start: {self.console.read_text()}')
@@ -82,6 +83,8 @@ class Served:
     def client(self, **kwargs):
         """Return an HTTP client of the server."""
         verify = kwargs.pop('verify', False)
+        if isinstance(verify, str):
+            verify = ssl.create_default_context(cafile=verify)
         return httpx.Client(verify=verify, timeout=40, **kwargs)
 
     def rpc(self, method, params=None, token=None, headers=None, client=None):
@@ -358,7 +361,7 @@ def test_unknown_and_revoked_tokens_are_refused_without_their_values(served):
 
 def test_an_oversized_request_is_refused(served):
     """Verify that a request over `max_request_kb` with a valid token is refused, with and without `Content-Length`."""
-    served.setup.change(limits={'max_request_kb': 1})
+    served.setup.change(limits={'max_request_kb': 1, 'max_args_kb': 1})
     served.stop()
     served.start()
     headers = {'Authorization': f'Bearer {served.token}', 'Accept': ACCEPT, 'Content-Type': 'application/json'}
@@ -374,7 +377,7 @@ def test_an_oversized_request_is_refused(served):
         assert http.post(served.url, content=chunks(), headers=headers).status_code == 413
         no_token = {'Accept': ACCEPT, 'Content-Type': 'application/json'}
         assert http.post(served.url, content=b' ' * 4000, headers=no_token).status_code == 401
-    sizes = [line for line in events(served.setup.storage, 'oversized')]
+    sizes = events(served.setup.storage, 'oversized')
     assert len(sizes) == 2 and all(line['token'] == 'agent-vm' for line in sizes), sizes
 
 

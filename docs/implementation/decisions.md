@@ -50,6 +50,62 @@ Some cases cannot happen inside a test without root. Each is shown as the code u
 
 - **Decision:** `scripts/release_check.py` creates an instance with an SSH target, the runner's own `sshd`, and a `self` target, makes its certificate with `tls init`, starts the server, and drives it as a scripted MCP client with no AI in it. On Linux it reaches the server at the runner's own network address; on macOS at `127.0.0.1`.
 
+### T9. Tests corrected while the code was built
+
+The rules for this phase allowed changing a test only when the test itself was wrong. Each change, and why:
+
+- **`base_config` in the test helpers** named its first parameter `storage`, which clashed with the `storage=` section tests pass. It is now `state_dir`.
+- **The finder test** looked up `/bin/bash`, which first matches inside `/opt/homebrew/bin/bash`; it now looks for each path as a whole word.
+- **The validator usage-list test** edited a helper's list without locking the pack again, so the pack was refused for its hash before the guard could run.
+- **The runner's offset test** compared the offset with the whole frame; the offset counts the bytes of `output` only.
+- **The cancel-while-the-keeper-is-gone runner test** waited 50 ms of real time, while the fake clock ends the wait for the deadline at once; the cancel is now sent as the job starts.
+- **The size-limit override test** sent more text than the sample `echo` command's schema allows; it now sends 40,000 two-byte characters, over 64 KB and within the schema.
+- **The MCP client fixture** entered the SDK's task group in one task and left it in another, which anyio refuses; one background task now holds it.
+- **The message-too-long approval test** used one long array, which is one value and is cut at 300 characters first; it now uses one short value with a smaller limit.
+- **Five startup tests** compared the whole warning list, while the sample instance's `self` target runs as the layer's own user, which always adds its own warning, as another startup test requires; they now compare the warnings about the address and the certificate only.
+- **The `Call` test helper** failed on a command line that is not a wrapper call, such as `jump test` running `true`.
+- **A helper named `tested`** was collected by pytest as a test; it is now `prepared`.
+- **A parametrised argument named `request`** is reserved by pytest; it is now `expected`.
+- **Wrapper integration tests:** one assumed an exact order between stdout and stderr lines, which only keep about their order; one reloaded before the job's channel had opened; one read the `exit` record a moment before the keeper writes it; the keeper-before-`go` test polled too slowly to land before `go`, and waited for a job that runs to its deadline when a try came too late.
+- **SSH, git and server integration tests:** the jump-host test made a target with no key of its own; the git fixture turned its hostile filter on before building its own repository; `Served.start` took the first run's `serving` line for a restart's; the size-limit test set `max_request_kb` below the default `max_args_kb`, which startup refuses.
+- **Characters in the tests:** control, invisible and direction-changing characters written literally into test strings are now `\u` escapes, and the tests have file-level pylint disables for fixtures, unused fixture arguments and explicit comparisons with empty values.
+
+## Code
+
+### C1. The wrapper's protocol
+
+- **Decision:** the wrapper takes its mode and settings as arguments after its own text, so the command line's only assignments are the `ARG_` variables. It runs in one of six modes: `start`, `read`, `stop`, `clean`, `status`, used by `target test`, and `probe`, which checks the `job_dir` and how the shell read a quoted string. It answers in frames, lines starting `SG1`, with output as `SG1 D <bytes>` followed by the raw bytes of `output`, so nothing a command prints is read as a frame. `output` holds records of at most 2,000 bytes, `o.`/`e.` for the last part of a line and `o+`/`e+` for the parts before it, so each record is one write and the two taggers never mix inside a line. The `exit` record is one line: how the job ended, the code or `-`, the signal or `-`, whether the group was confirmed empty, and the time.
+- **Trade-off accepted:** a command that exits with a code above 128 by itself reads as ended by the matching signal, since `bash` reports both the same way.
+
+### C2. A local channel ends cleanly under `sudo`
+
+- **Decision:** the keeper gets its process group through job control in a throwaway subshell, so the starter, which carries on as the reader, stays in the channel's own group. Ending a `self` channel sends `TERM` to its group, which `sudo` passes to the user it runs as, and closes the layer's end of the channel, so the layer sees it end at once; a reader under another user that is left behind ends at its next write, or is replaced by the next reader through `reader.pid`.
+- **Why:** the layer cannot signal another user's processes, and `sudo` passes a signal only to its own child, the shell that parses the command line.
+
+### C3. Reconnecting, the last look and stops
+
+- **Decision:** after a broken channel the layer tries again at once, then every 30 seconds; a try that starts at or after the deadline is the last look. A stop that has been recorded decides how the job ends, even when a reader reports the keeper gone first. When a stopper reports the job's end while its first channel is still open, the layer gives that channel's reader up to 3 seconds to deliver the job's last output before ending the job from the stopper's record. Folders left behind are cleaned up every time a later channel reaches their target.
+
+### C4. Checks the docs leave to the code
+
+- **Decision:** a request whose `args` are over their size limit is not run through its schema, and one holding a NUL or a lone surrogate is not run through RE2, which cannot read a surrogate; each is refused with its own error. A `license` is an SPDX identifier from a built-in list of the common ones, or a `LicenseRef-`. `\` is shown as `\\` wherever the layer escapes text, so an escape it shows can never be mistaken for one the agent wrote. A tool's `args` argument has no type in its schema, since each command's own schema says what it holds; the layer refuses anything but an object itself.
+
+### C5. Git never checks a pack out
+
+- **Decision:** a pack is fetched into a bare repository, and the layer writes the commit's files itself from `git ls-tree` and `git cat-file`, so no checkout, filter, hook or submodule ever runs; a symbolic link arrives as one, for the checks to refuse. `-c` options turn off every protocol but HTTPS and SSH, hooks, submodules and LFS for each git command, while the person's own configuration, such as their credentials and `protocol.version`, still applies. A pack replaces its old folder with `renameat2(RENAME_EXCHANGE)` on Linux and `renamex_np` on macOS.
+
+### C6. Approvals
+
+- **Decision:** in Telegram, Reject rejects at once; a reply to a request's message rejects it with the reply as the reason. In Slack, Reject opens a text box for the reason. A channel whose bot token and chat stay the same through a reload is the same channel, and its allowed users are read from the new configuration.
+
+### C7. The commands on the gate machine
+
+- **Decision:** `control.sock` carries one JSON line each way. `shell-gate reload` asks the running server for its `listen` and `storage` first, and refuses a change it cannot apply before it writes a copy, so a refused reload makes no copy; the server checks again when it loads the copy.
+
+### C8. Tool settings beyond `tool-settings.md`
+
+- **Decision:** `setup.cfg` adds `known_first_party` and a skip of `tests/fixtures` for isort, an ignore of `tests/fixtures` for pylint, a `[mypy-re2.*]` section, pylint design limits that fit the configuration and the runner, and `duplicate-code` turned off, since the tests build certificates on their own rather than with the code they test. `types-jsonschema` is a quality dependency, so `jsonschema` is type-checked rather than ignored.
+
 ## Proposed architecture updates
 
 - **A1. testing.md, "A real OpenSSH server in a container":** describe the integration tests' SSH target as a throwaway `sshd` the tests start as their own user on a spare port, on Linux as on macOS, as decision T2 records; and update decision 138 to match.

@@ -1,5 +1,5 @@
 """A `self` command against the way the server itself runs: in a terminal, and as a service that restarts."""
-# pylint: disable=redefined-outer-name
+# pylint: disable=consider-using-with,redefined-outer-name
 import fcntl
 import os
 import subprocess

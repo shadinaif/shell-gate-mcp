@@ -1,4 +1,5 @@
 """Rigs for the unit tests: a runner and a gate, each with a fake runner for its channels and a fake clock."""
+# pylint: disable=unused-argument
 import asyncio
 
 import pytest

@@ -176,6 +176,7 @@ async def test_a_validated_call_leaves_the_pack_unchanged(setup):
 async def test_an_unlisted_command_using_a_helper_is_denied(setup):
     """Verify that a validator whose command is missing from a helper's usage list fails with the guard's message."""
     (setup.paths.commands / 'sample' / '_helpers' / 'names.yaml').write_text('- sample.echo\n')
+    setup.lock()
     verdict = await validate(setup, {'name': 'web'})
     assert not verdict.accepted, 'the guard must deny the request'
     assert ("command 'sample.checked' uses sample/_helpers/names.py but is not listed in sample/_helpers/names.yaml"

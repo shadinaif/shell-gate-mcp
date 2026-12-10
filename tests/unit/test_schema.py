@@ -1,4 +1,5 @@
 """Tests for argument schemas: the startup checks, RE2 patterns, the layer's own error lines and value checks."""
+# pylint: disable=use-implicit-booleaness-not-comparison
 import time
 
 import pytest

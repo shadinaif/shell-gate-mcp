@@ -175,7 +175,7 @@ async def test_a_lower_limit_set_by_the_pack_and_an_override_raising_it(rig):
     assert (await rig.error(args={'text': 'x' * 2000})).errors == ['args: 2 KB, at most 1 KB'], 'the lower limit'
     rig.reload(command_overrides={'max_args_kb': {'commands': {'sample.echo': 200}}})
     rig.quick('ok')
-    assert (await rig.run(args={'text': 'x' * (100 * 1024)}))['decision'] == 'allowed', 'the override raised it'
+    assert (await rig.run(args={'text': 'é' * 40000}))['decision'] == 'allowed', 'the override raised it'
 
 
 async def test_a_nul_or_lone_surrogate_is_an_error_before_the_validator(rig, tmp_path):

@@ -10,7 +10,7 @@ The commands are yours to define, for any server you can reach over SSH, in comm
 
 ## Status
 
-Planning. The first release will run on Linux and macOS. There is no code yet: the repository holds the architecture docs that the code will be built from.
+The first release is being built, test first, from the architecture docs, for Linux and macOS. Decisions the code made beyond those docs are in [docs/implementation/decisions.md](docs/implementation/decisions.md).
 
 ## Documentation
 

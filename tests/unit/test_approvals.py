@@ -1,5 +1,5 @@
 """Tests for approval channels: how a request is shown, the hub that checks every answer, Telegram and Slack."""
-# pylint: disable=redefined-outer-name
+# pylint: disable=redefined-outer-name,use-implicit-booleaness-not-comparison
 import asyncio
 import json
 
@@ -80,9 +80,9 @@ async def test_a_request_shows_the_token_command_args_and_target(rig):
 
 async def test_invisible_characters_are_escaped_in_a_request(rig):
     """Verify that the agent's words cannot disguise what a person approves."""
-    job_id = await manual_echo(rig, 'safe‮efas\x1b[2K')
+    job_id = await manual_echo(rig, 'safe\u202eefas\x1b[2K')
     text, _ = render(rig.store.get(job_id), limit=4096)
-    assert 'safe\\u202eefas\\x1b[2K' in text and '‮' not in text and '\x1b' not in text, text
+    assert 'safe\\u202eefas\\x1b[2K' in text and '\u202e' not in text and '\x1b' not in text, text
 
 
 async def test_a_value_over_300_characters_is_cut_and_cannot_be_approved_in_the_channel(rig):
@@ -96,7 +96,7 @@ async def test_a_value_over_300_characters_is_cut_and_cannot_be_approved_in_the_
 
 async def test_300_invisible_characters_are_not_cut(rig):
     """Verify that the cut counts the value as sent, so 300 invisible characters show whole, as 300 escapes."""
-    job_id = await manual_echo(rig, '​' * 300)
+    job_id = await manual_echo(rig, '\u200b' * 300)
     text, approve = render(rig.store.get(job_id), limit=4096)
     assert approve and text.count('\\u200b') == 300, text
 
@@ -111,10 +111,9 @@ async def test_an_array_is_one_value_shown_as_compact_json(rig):
 
 async def test_a_message_over_the_apps_limit_is_cut_saying_how_much_is_missing(rig):
     """Verify that a request whose values are each short but whose message passes the app's limit is cut to fit."""
-    rig.reload(command_overrides={'execution': {'commands': {'sample.items': 'manual'}}})
-    job_id = await waiting(rig, {'items': [f'item-{n:04d}-' + 'x' * 25 for n in range(50)]}, cmd='sample.items')
-    text, approve = render(rig.store.get(job_id), limit=1000)
-    assert len(text) <= 1000 and not approve, len(text)
+    job_id = await manual_echo(rig, 'w' * 250)
+    text, approve = render(rig.store.get(job_id), limit=300)
+    assert len(text) <= 300 and not approve, len(text)
     assert 'characters missing' in text and 'shell-gate approve' in text, text
 
 

@@ -154,7 +154,7 @@ def test_the_full_diff_shows_files_escaped(bare, git, tmp_path):
     repo = tmp_path / 'repo'
     shutil.copytree(PACK_REPO, repo)
     script = repo / 'sample' / 'slow' / 'slow.sh'
-    script.write_text(script.read_text() + 'echo "\x1b[2Ahidden‮"\n')
+    script.write_text(script.read_text() + 'echo "\x1b[2Ahidden\u202e"\n')
     _, console = run_install(bare, f'{repo}#sample', git, 'y', 'n')
     assert '\\x1b[2Ahidden\\u202e' in console.text and '\x1b' not in console.text, 'nothing hides in the review'
 

@@ -1,5 +1,5 @@
 """Installing packs from a real git repository over SSH, with git's risky features forced off."""
-# pylint: disable=redefined-outer-name
+# pylint: disable=redefined-outer-name,use-implicit-booleaness-not-comparison
 import shutil
 import subprocess
 
@@ -54,11 +54,15 @@ class Remote:
             '[init]', '  defaultBranch = main',
             '[protocol "file"]', '  allow = always',
         ]) + '\n')
-        monkeypatch.setenv('GIT_CONFIG_GLOBAL', str(global_config))
+        plain = root / 'plain-gitconfig'
+        plain.write_text('[user]\n  name = Test Person\n  email = person@example.test\n[init]\n  defaultBranch = main\n'
+                         '[protocol "file"]\n  allow = always\n')
+        monkeypatch.setenv('GIT_CONFIG_GLOBAL', str(plain))
         monkeypatch.setenv('GIT_CONFIG_NOSYSTEM', '1')
         self.url = f'ssh://{USER}@127.0.0.1:{sshd.port}{self.bare}'
         self.commits = {}
         self.build()
+        monkeypatch.setenv('GIT_CONFIG_GLOBAL', str(global_config))
 
     def build(self):
         """Make three commits: an untagged one, `v0.1.0` and `v0.2.0` on `main`, with a submodule and an LFS file."""

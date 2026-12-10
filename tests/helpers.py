@@ -1,4 +1,5 @@
 """Shared helpers for the tests: an instance on disk, configuration builders, a fake runner and a fake clock."""
+# pylint: disable=redefined-outer-name
 import asyncio
 import json
 import os
@@ -36,7 +37,7 @@ def write_private(path: Path, text: str | bytes) -> Path:
     return path
 
 
-def base_config(storage: Path, **changes: Any) -> dict[str, Any]:
+def base_config(state_dir: Path, **changes: Any) -> dict[str, Any]:
     """Return a configuration that passes every check, with a `self` target as this user, changed by `changes`.
 
     A change whose value is None removes that top-level section.
@@ -54,7 +55,7 @@ def base_config(storage: Path, **changes: Any) -> dict[str, Any]:
         'target_groups': {'all': ['here']},
         'default_target': 'here',
         'default_group': 'all',
-        'storage': {'dir': str(storage)},
+        'storage': {'dir': str(state_dir)},
     }
     for key, value in changes.items():
         if value is None:
@@ -211,6 +212,8 @@ class Call:
     def wrapper_args(self) -> list[str]:
         """Return what follows the wrapper's text: mode, job id, job_dir, timeout, offset, reason and the rest."""
         words = self.words
+        if 'shell-gate' not in words:
+            return ['']
         return words[words.index('shell-gate') + 2:]
 
     @property

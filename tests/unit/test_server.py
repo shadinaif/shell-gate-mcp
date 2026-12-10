@@ -1,5 +1,6 @@
 """Tests for what runs in front of the MCP SDK: `allow_from` at accept, `Origin`, the token, the size limit, TLS."""
 # pylint: disable=redefined-outer-name
+import asyncio
 import json
 import socket
 import ssl
@@ -228,10 +229,20 @@ async def mcp_client(setup, launcher, clock, tmp_path):
     token = tokens.create('agent-vm')
     manager = session_manager(build_mcp(rig.gate))
     app = Front(manager.handle_request, tokens=tokens, audit=rig.audit, max_request_kb=lambda: 1024, clock=clock.time)
-    async with manager.run():
-        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app, client=('127.0.0.1', 50000)),
-                                     base_url='http://127.0.0.1:8750') as client:
-            yield {'client': client, 'token': token, 'rig': rig, 'path': tmp_path}
+    ready, finished = asyncio.Event(), asyncio.Event()
+
+    async def hold():
+        async with manager.run():
+            ready.set()
+            await finished.wait()
+
+    holder = asyncio.create_task(hold())
+    await ready.wait()
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app, client=('127.0.0.1', 50000)),
+                                 base_url='http://127.0.0.1:8750') as client:
+        yield {'client': client, 'token': token, 'rig': rig, 'path': tmp_path}
+    finished.set()
+    await holder
 
 
 async def rpc(mcp_client, method, params=None, number=1, headers=None):

@@ -151,7 +151,7 @@ async def test_a_broken_channel_is_followed_again_from_its_offset(rig):
     state = await rig.run(job)
     assert state.status == 'succeeded', state
     reads = rig.launcher.of('read')
-    assert len(reads) == 3 and all(call.wrapper_args[4] == str(len(first)) for call in reads), 'from the offset'
+    assert len(reads) == 3 and all(call.wrapper_args[4] == str(len(out('one'))) for call in reads), 'from the offset'
     assert rig.clock.now - start == pytest.approx(60), 'one try at once, then every 30 seconds'
     assert job.read_lines(1, 5) == [('o', 'one'), ('o', 'two')], 'no line is lost or read twice'
 
@@ -368,12 +368,15 @@ async def test_a_stop_whose_second_channel_fails(rig):
 
 
 async def test_a_stop_while_the_keeper_is_gone_stops_the_group(rig):
-    """Verify that a cancel sent while the keeper is gone, before the deadline, is carried out by the stopper."""
+    """Verify that a cancel sent while the keeper is gone, before the deadline, is carried out by the stopper.
+
+    The fake clock ends the wait for the deadline at once, so the cancel is sent as the job starts, before the
+    reader's report that the keeper is gone has been handled.
+    """
     rig.launcher.on('start', proc(started(), frame('GONE', '1', '1', 'same')))
     rig.launcher.on('stop', proc(frame('STOP', 'group', '1')))
     job = rig.job(timeout_s=3600)
     rig.runner.start(job, rig.command())
-    await asyncio.sleep(0.05)
     await rig.runner.stop(job, 'cancelled by the agent')
     assert (job.state.status, job.state.kill_confirmed) == ('cancelled', True), job.state
 

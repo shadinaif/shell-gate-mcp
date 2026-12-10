@@ -1,4 +1,5 @@
 """Tests for how a channel is opened: the forced SSH options, jump hosts, the `self` command and its scope."""
+# pylint: disable=redefined-outer-name
 import shlex
 
 import pytest

@@ -1,4 +1,5 @@
 """A throwaway OpenSSH server, run as the test user on a spare port, as test equipment for the integration tests."""
+# pylint: disable=consider-using-with
 import shutil
 import socket
 import subprocess

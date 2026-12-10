@@ -1,5 +1,5 @@
 """Tests for the commands that set up keys, host keys, certificates and targets, with fakes for every connection."""
-# pylint: disable=redefined-outer-name
+# pylint: disable=redefined-outer-name,unused-argument,use-implicit-booleaness-not-comparison
 import datetime
 import ipaddress
 import stat
@@ -208,7 +208,7 @@ def test_renewing_without_a_yes_changes_nothing(setup):
     assert setup.paths.tls_cert.read_bytes() == before, 'nothing replaced'
 
 
-def tested(setup, launcher, name='lxd-host'):
+def prepared(setup, launcher, name='lxd-host'):
     """Return the arguments for a `target test` of an SSH target with its key and pinned host key."""
     write_private(setup.paths.target_key('lxd-host'), 'key')
     setup.paths.known_hosts.write_text(f'192.168.1.20 {HOST_KEY}\n')
@@ -228,7 +228,7 @@ def script_a_good_target(launcher, quote='quoted test string'):
 async def run_test(ssh, launcher, name='lxd-host'):
     """Run `target test` and return its result and what it printed."""
     setup, _, audit = ssh
-    config, name = tested(setup, launcher, name)
+    config, name = prepared(setup, launcher, name)
     console = Console()
     ok = await target_test(setup.paths, config, name, launcher=launcher, say=console.say, audit=audit,
                            probe_text='quoted test string')

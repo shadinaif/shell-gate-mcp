@@ -1,4 +1,5 @@
 """Tests for reading and checking the instance's configuration file."""
+# pylint: disable=redefined-outer-name,use-implicit-booleaness-not-comparison
 import copy
 import json
 

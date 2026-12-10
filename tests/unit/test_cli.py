@@ -1,5 +1,5 @@
 """Tests for the `shell-gate` command line, with the running server faked behind `control.sock`."""
-# pylint: disable=redefined-outer-name
+# pylint: disable=redefined-outer-name,unused-argument
 import pytest
 
 from shell_gate import cli
@@ -68,7 +68,7 @@ def test_a_token_command_that_fails_says_why(setup, capsys, server):
     assert "a token named 'agent-vm' is in use; revoke it first" in capsys.readouterr().err
 
 
-@pytest.mark.parametrize(('argv', 'request'), [
+@pytest.mark.parametrize(('argv', 'expected'), [
     (['approve', 'j-123'], {'op': 'approve', 'job': 'j-123', 'sudo_user': 'alice'}),
     (['reject', 'j-123', '--reason', 'not during business hours'],
      {'op': 'reject', 'job': 'j-123', 'reason': 'not during business hours', 'sudo_user': 'alice'}),
@@ -78,12 +78,12 @@ def test_a_token_command_that_fails_says_why(setup, capsys, server):
     (['pending'], {'op': 'pending', 'sudo_user': 'alice'}),
     (['jobs'], {'op': 'jobs', 'sudo_user': 'alice'}),
 ])
-def test_commands_reach_the_server_with_the_sudo_user(setup, server, monkeypatch, argv, request):
+def test_commands_reach_the_server_with_the_sudo_user(setup, server, monkeypatch, argv, expected):
     """Verify that each command sends its request, naming the person who used `sudo`, to that instance's socket."""
     monkeypatch.setenv('SUDO_USER', 'alice')
     assert run(setup, *argv) == 0
     path, sent = server.requests[-1]
-    assert sent == request, sent
+    assert sent == expected, sent
     assert path == setup.storage / 'control.sock', 'the socket in the storage folder the configuration names'
 
 
@@ -105,11 +105,11 @@ def test_with_no_server_running_they_say_so_and_change_nothing(setup, server, ca
 def test_pending_shows_requests_escaped(setup, server, capsys):
     """Verify that `shell-gate pending` shows what the agent wrote with invisible characters escaped."""
     server.answers['pending'] = {'jobs': [{'job': 'j-1', 'token': 'agent-vm', 'cmd': 'sample.echo', 'target': 'here',
-                                           'args': {'text': 'safe‮\x1b[2K'}, 'waited_s': 61}]}
+                                           'args': {'text': 'safe\u202e\x1b[2K'}, 'waited_s': 61}]}
     assert run(setup, 'pending') == 0
     printed = capsys.readouterr().out
     assert 'j-1' in printed and 'agent-vm' in printed and 'safe\\u202e\\x1b[2K' in printed, printed
-    assert '‮' not in printed and '\x1b' not in printed, 'nothing reaches the terminal unescaped'
+    assert '\u202e' not in printed and '\x1b' not in printed, 'nothing reaches the terminal unescaped'
 
 
 def test_jobs_prints_one_line_each(setup, server, capsys):

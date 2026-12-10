@@ -89,7 +89,7 @@ def test_exec_placeholders_fill_whole_elements():
 def test_the_finder_tries_the_fixed_list_in_order():
     """Verify that bash is found through one fixed list, by full path, Homebrew first."""
     assert BASH_CANDIDATES == ('/opt/homebrew/bin/bash', '/usr/local/bin/bash', '/usr/bin/bash', '/bin/bash')
-    positions = [FINDER.index(path) for path in BASH_CANDIDATES]
+    positions = [FINDER.index(f' {path}') for path in BASH_CANDIDATES]
     assert positions == sorted(positions), 'the finder must try the list in order'
 
 

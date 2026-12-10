@@ -74,8 +74,9 @@ class RecordingLauncher:
         proc = await self.inner(argv, stdin, new_session=new_session)
         self.opened.append((call, proc))
         if call.mode == 'start' and self.after_start is not None:
-            hook, self.after_start = self.after_start, None
-            asyncio.get_running_loop().create_task(hook(proc))
+            hook = self.after_start
+            self.after_start = None
+            asyncio.get_running_loop().create_task(hook(proc))  # pylint: disable=not-callable
         return proc
 
     def of(self, mode):

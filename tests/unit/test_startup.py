@@ -1,5 +1,5 @@
 """Tests for the startup checks, with a fake system in place of the machine's users, sudo, bash and interfaces."""
-# pylint: disable=redefined-outer-name
+# pylint: disable=redefined-outer-name,use-implicit-booleaness-not-comparison
 import stat
 
 import pytest
@@ -14,6 +14,11 @@ ED25519_LINE = 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5
 def check(setup, probe=None, serving=False, reloading=False):
     """Run the startup checks on an instance and return the configuration and the report."""
     return check_instance(setup.paths, setup.raw, probe=probe or FakeProbe(), serving=serving, reloading=reloading)
+
+
+def listen_warnings(report):
+    """Return the warnings about the address and the certificate, leaving out those about `self` targets."""
+    return [warning for warning in report.warnings if not warning.startswith('target ')]
 
 
 def problems(setup, **kwargs):
@@ -32,7 +37,7 @@ def test_a_valid_instance_passes_with_the_loopback_warning(setup):
     """Verify that the sample instance passes, and a loopback address gives its warning every time."""
     config, report = check(setup)
     assert report.problems == [] and config is not None, report.problems
-    assert report.warnings == [LOOPBACK_WARNING], report.warnings
+    assert listen_warnings(report) == [LOOPBACK_WARNING], report.warnings
     assert LOOPBACK_WARNING == (
         'This is allowed for development and testing purposes only. Having the client and the MCP server on the same '
         'machine will most likely defeat the purpose of the MCP server itself, and make it a burden: an extra, '
@@ -175,14 +180,15 @@ def test_tls_disabled_on_a_network_address_warns(setup):
     setup.change(listen=listen(address='10.0.1.5', allow_from=['10.0.1.9']))
     _, report = check(setup)
     assert report.problems == [], report.problems
-    assert report.warnings == ['TLS is disabled on 10.0.1.5: every token and job output crosses the network in plain '
-                               'text. This is safe only on a network where every machine is yours.'], report.warnings
+    expected = ('TLS is disabled on 10.0.1.5: every token and job output crosses the network in plain text. This is '
+                'safe only on a network where every machine is yours.')
+    assert listen_warnings(report) == [expected], report.warnings
 
 
 def test_tls_disabled_on_ipv6_loopback_gives_the_loopback_warning_only(setup):
     """Verify that `::1` counts as loopback, with no plain-text warning."""
     setup.change(listen=listen(address='::1', allow_from=['::1']))
-    assert check(setup)[1].warnings == [LOOPBACK_WARNING], check(setup)[1].warnings
+    assert listen_warnings(check(setup)[1]) == [LOOPBACK_WARNING], check(setup)[1].warnings
 
 
 def tls_setup(setup, address='10.50.130.1', **cert_args):
@@ -196,7 +202,7 @@ def test_a_good_certificate_passes_quietly(setup):
     """Verify that a fresh leaf certificate naming the listen address passes with no warning."""
     tls_setup(setup)
     _, report = check(setup)
-    assert (report.problems, report.warnings) == ([], []), report
+    assert (report.problems, listen_warnings(report)) == ([], []), report
 
 
 def test_an_expired_certificate_stops_startup(setup):
@@ -218,8 +224,9 @@ def test_an_old_certificate_warns_and_starts(setup):
     tls_setup(setup, days_old=45)
     _, report = check(setup)
     assert report.problems == [], report.problems
-    assert report.warnings == ['the TLS certificate is 45 days old, past warn_after_days 30; run shell-gate tls init '
-                               'to make a new one'], report.warnings
+    expected = ('the TLS certificate is 45 days old, past warn_after_days 30; run shell-gate tls init to make a new '
+                'one')
+    assert listen_warnings(report) == [expected], report.warnings
 
 
 def test_an_authority_certificate_warns_and_starts(setup):
@@ -227,8 +234,9 @@ def test_an_authority_certificate_warns_and_starts(setup):
     tls_setup(setup, authority=True)
     _, report = check(setup)
     assert report.problems == [], report.problems
-    assert report.warnings == ['the TLS certificate is an authority: a copy of its key could sign a certificate for '
-                               'any site its clients visit; tls init makes one that cannot'], report.warnings
+    expected = ('the TLS certificate is an authority: a copy of its key could sign a certificate for any site its '
+                'clients visit; tls init makes one that cannot')
+    assert listen_warnings(report) == [expected], report.warnings
 
 
 def test_a_tls_key_others_can_read(setup):

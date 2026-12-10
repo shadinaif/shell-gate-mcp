@@ -40,8 +40,8 @@ def test_dumps_round_trips():
 
 @pytest.mark.parametrize(('text', 'shown'), [
     ('\x1b[31mred', '\\x1b[31mred'),
-    ('a‮b', 'a\\u202eb'),
-    ('zero​width', 'zero\\u200bwidth'),
+    ('a\u202eb', 'a\\u202eb'),
+    ('zero\u200bwidth', 'zero\\u200bwidth'),
     ('line\nbreak', 'line\\x0abreak'),
     ('tab\there', 'tab\\x09here'),
     ('bell\x07', 'bell\\x07'),
@@ -50,7 +50,7 @@ def test_dumps_round_trips():
     ('lone\ud800', 'lone\\ud800'),
     ('back\\slash', 'back\\\\slash'),
     ('nbsp here', 'nbsp\\xa0here'),
-    ('bom﻿', 'bom\\ufeff'),
+    ('bom\ufeff', 'bom\\ufeff'),
 ])
 def test_invisible_and_control_characters_are_escaped(text, shown):
     """Verify that control characters, escape sequences and invisible or direction-changing characters show escaped."""
