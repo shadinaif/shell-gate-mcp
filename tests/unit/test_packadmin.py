@@ -2,12 +2,13 @@
 # pylint: disable=redefined-outer-name
 import json
 import shutil
+import subprocess
 
 import pytest
 
 from shell_gate.audit import AuditLog
 from shell_gate.config import parse_config
-from shell_gate.packadmin import PackAdminError, install, list_installed, parse_source, remove, update
+from shell_gate.packadmin import Git, PackAdminError, install, list_installed, parse_source, remove, update
 from shell_gate.packs import pack_hash, read_lock
 from tests.helpers import PACK_REPO, Setup, events
 from tests.unit.rigs import FakeProbe
@@ -212,6 +213,8 @@ def test_a_server_refusing_a_fetch_by_id_falls_back_and_says_so(bare, git):
      "pack-catalog.yaml lists 'ghost', which has no folder at the repository's root"),
     (lambda repo: (repo / 'pack-catalog.yaml').write_text('packs: [sample, sample]\n'),
      "pack-catalog.yaml lists 'sample' twice"),
+    (lambda repo: (repo / 'pack-catalog.yaml').write_text('- sample\n'),
+     'pack-catalog.yaml: packs must be a non-empty list of pack names'),
 ])
 def test_the_catalog_is_checked(bare, git, tmp_path, change, message):
     """Verify each refusal of `pack-catalog.yaml`, and that nothing is installed."""
@@ -361,3 +364,146 @@ def test_the_lock_is_written_owner_readable_yaml(bare, git):
     run_install(bare, './packrepo#other', git, 'n', 'y')
     from shell_gate.yamlio import load_file  # pylint: disable=import-outside-toplevel
     assert load_file(bare.paths.packs_lock)['other']['local'] is True, json.dumps(load_file(bare.paths.packs_lock))
+
+
+def test_a_catalog_that_does_not_load_is_refused(bare, git, tmp_path):
+    """Verify that a `pack-catalog.yaml` that is not YAML is refused, saying why, and nothing is installed."""
+    repo = tmp_path / 'repo'
+    shutil.copytree(PACK_REPO, repo)
+    (repo / 'pack-catalog.yaml').write_text('packs: [sample\n')
+    with pytest.raises(PackAdminError) as caught:
+        run_install(bare, f'{repo}#sample', git, 'n', 'y')
+    assert str(caught.value).startswith('pack-catalog.yaml does not load: '), str(caught.value)
+
+
+def test_a_ref_that_is_neither_a_tag_nor_a_commit_is_refused(bare, git):
+    """Verify that a ref the repository does not have, and that is no commit id, is refused naming the repository."""
+    with pytest.raises(PackAdminError) as caught:
+        run_install(bare, f'{URL}@v9.9.9#sample', git)
+    assert str(caught.value) == f"'v9.9.9' is not a tag or a commit of {URL}", str(caught.value)
+
+
+def test_a_source_that_is_not_a_url_or_a_path_is_logged_as_refused(bare, git):
+    """Verify that a source refused before anything is fetched is logged, with the text as given."""
+    with pytest.raises(PackAdminError):
+        run_install(bare, 'file:///srv/packs@v1#sample', git)
+    line = events(bare.storage, 'pack_refused')[-1]
+    assert line['source'] == 'file:///srv/packs@v1#sample', line
+    assert line['problems'] == ['only HTTPS and SSH URLs are allowed: file:///srv/packs'], line
+
+
+def test_a_local_source_that_is_not_a_folder_is_refused(bare, git, tmp_path):
+    """Verify that a local path that does not exist, or is a file, is refused naming it."""
+    with pytest.raises(PackAdminError) as caught:
+        run_install(bare, f'{tmp_path / "nowhere"}#sample', git)
+    assert str(caught.value) == f'{tmp_path / "nowhere"} is not a folder', str(caught.value)
+
+
+def test_the_first_pack_creates_commands(bare, git):
+    """Verify that an instance with no `commands/` folder yet gets one with its first pack."""
+    shutil.rmtree(bare.paths.commands)
+    ok, _ = run_install(bare, './packrepo#other', git, 'n', 'y')
+    assert ok and (bare.paths.commands / 'other' / 'pack.yaml').is_file(), 'the pack is in place'
+
+
+def test_a_manifest_file_among_the_helpers_is_no_command(bare, git, tmp_path):
+    """Verify that a `command.yaml` lying in `_helpers/` is not shown in the review as a command."""
+    repo = tmp_path / 'repo'
+    shutil.copytree(PACK_REPO, repo)
+    (repo / 'sample' / '_helpers' / 'command.yaml').write_text((repo / 'sample' / 'echo' / 'command.yaml').read_text())
+    ok, console = run_install(bare, f'{repo}#sample', git, 'n', 'y')
+    assert ok and '_helpers' not in console.text.replace('sample/_helpers/', ''), console.text
+
+
+def test_update_shows_commands_made_manual_or_removed_and_variables_dropped(bare, git):
+    """Verify that an update lists a command now manual, a command removed and a validator_env no longer passed."""
+    run_install(bare, f'{URL}@v0.1.0#sample', git, 'n', 'y')
+    newer = git.add(NEWER)
+    pack_yaml = newer / 'sample' / 'pack.yaml'
+    pack_yaml.write_text(pack_yaml.read_text().replace('validator_env: [SAMPLE_PROTECTED]', 'validator_env: []'))
+    echo = newer / 'sample' / 'echo' / 'command.yaml'
+    echo.write_text(echo.read_text().replace('execution: auto', 'execution: manual'))
+    shutil.rmtree(newer / 'sample' / 'fail')
+    console = Console('n', 'n')
+    update(bare.paths, parse_config(bare.raw, bare.paths), 'sample', ref='v0.2.0', ask=console.ask, say=console.say,
+           audit=AuditLog(bare.storage / 'audit.log'), git=git, probe=FakeProbe())
+    assert '~ now manual     sample.echo  auto -> manual' in console.text, console.text
+    assert '- removed        sample.fail' in console.text, console.text
+    assert '- validator_env  SAMPLE_PROTECTED' in console.text, console.text
+
+
+def test_update_of_a_pack_whose_installed_files_were_broken_by_hand(bare, git):
+    """Verify that an update still shows its review when the installed `pack.yaml` or a manifest no longer loads."""
+    run_install(bare, f'{URL}@v0.1.0#sample', git, 'n', 'y')
+    (bare.paths.commands / 'sample' / 'pack.yaml').unlink()
+    (bare.paths.commands / 'sample' / 'echo' / 'command.yaml').write_text('description: [broken\n')
+    console = Console('n', 'n')
+    update(bare.paths, parse_config(bare.raw, bare.paths), 'sample', ref='v0.2.0', ask=console.ask, say=console.say,
+           audit=AuditLog(bare.storage / 'audit.log'), git=git, probe=FakeProbe())
+    assert console.lines[0] == 'sample None -> 0.1.0', console.lines
+    assert console.questions, 'the review is shown and the person is asked'
+
+
+def test_update_and_remove_of_a_pack_that_is_not_installed(setup):
+    """Verify that `pack update` and `pack remove` of a name that is not installed are refused, naming it."""
+    config = parse_config(setup.raw, setup.paths)
+    with pytest.raises(PackAdminError) as caught:
+        update(setup.paths, config, 'lxd', ref=None, ask=Console().ask, say=print,
+               audit=AuditLog(setup.storage / 'audit.log'), probe=FakeProbe())
+    assert str(caught.value) == 'lxd is not installed', str(caught.value)
+    with pytest.raises(PackAdminError) as caught:
+        remove(setup.paths, config, 'lxd', ask=Console().ask, say=print, audit=AuditLog(setup.storage / 'audit.log'))
+    assert str(caught.value) == 'lxd is not installed', str(caught.value)
+
+
+def test_a_lock_that_does_not_load_stops_pack_commands(setup):
+    """Verify that a broken `packs.lock` stops `pack update`, naming the problem, before anything changes."""
+    setup.paths.packs_lock.write_text('sample: [broken\n')
+    with pytest.raises(PackAdminError) as caught:
+        update(setup.paths, parse_config(setup.raw, setup.paths), 'sample', ref=None, ask=Console().ask, say=print,
+               audit=AuditLog(setup.storage / 'audit.log'), probe=FakeProbe())
+    assert str(caught.value).startswith('packs.lock does not load: '), str(caught.value)
+
+
+def failing_git(monkeypatch, failures):
+    """Make every git command named in `failures` fail with that message, and the others succeed with no output."""
+    def run(*argv, **_kwargs):
+        for word, message in failures.items():
+            if word in argv:
+                return subprocess.CompletedProcess(argv, 128, b'', message.encode())
+        return subprocess.CompletedProcess(argv, 0, b'', b'')
+
+    monkeypatch.setattr('shell_gate.packadmin._git', run)
+
+
+def test_a_remote_git_cannot_reach_is_refused_with_its_message(monkeypatch):
+    """Verify that a repository git cannot reach is refused with git's own message."""
+    failing_git(monkeypatch, {'ls-remote': 'fatal: unable to access the repository\n'})
+    with pytest.raises(PackAdminError) as caught:
+        Git().remote_refs(URL)
+    assert str(caught.value) == f'git could not reach {URL}: fatal: unable to access the repository', str(caught.value)
+
+
+def test_a_fetch_that_fails_both_ways_is_refused_with_its_message(monkeypatch, tmp_path):
+    """Verify that when the fetch by id and the full fetch both fail, the install is refused with git's message."""
+    failing_git(monkeypatch, {'fetch': 'fatal: the remote end hung up\n'})
+    with pytest.raises(PackAdminError) as caught:
+        Git().fetch(URL, COMMIT, tmp_path / 'dest')
+    assert str(caught.value) == f'git could not fetch {URL}: fatal: the remote end hung up', str(caught.value)
+
+
+def test_a_symbolic_link_in_a_commit_arrives_as_a_link(tmp_path):
+    """Verify that a link in a commit is written as a link, never followed, so the pack checks can refuse it."""
+    work = tmp_path / 'work'
+    work.mkdir()
+    (work / 'file.txt').write_text('text\n')
+    (work / 'link').symlink_to('/etc/hostname')
+    who = ['-c', 'user.name=Test', '-c', 'user.email=test@example.test']
+    for argv in (['init', '-q'], ['add', '-A'], [*who, 'commit', '-q', '-m', 'one']):
+        subprocess.run(['git', *argv], cwd=work, check=True, capture_output=True)
+    commit = subprocess.run(['git', 'rev-parse', 'HEAD'], cwd=work, check=True, capture_output=True,
+                            text=True).stdout.strip()
+    Git._write_tree(work / '.git', commit, tmp_path / 'dest')  # pylint: disable=protected-access
+    assert (tmp_path / 'dest' / 'link').is_symlink(), 'the link is written as a link'
+    assert str((tmp_path / 'dest' / 'link').readlink()) == '/etc/hostname', 'pointing where the commit says'
+    assert (tmp_path / 'dest' / 'file.txt').read_text() == 'text\n', 'a file is written with its content'

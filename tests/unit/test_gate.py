@@ -1,7 +1,8 @@
 """Tests for the gate: every check of `run_command`, request keys, denials, approvals and the job tools."""
-# pylint: disable=redefined-outer-name,too-many-lines
+# pylint: disable=redefined-outer-name,too-many-lines,use-implicit-booleaness-not-comparison
 import asyncio
 import json
+import shutil
 import textwrap
 
 import pytest
@@ -700,3 +701,142 @@ async def test_a_validator_sees_the_arguments_the_agent_sent(rig, tmp_path):
     await rig.run(cmd='sample.checked', args={'name': 'web'})
     assert json.loads(seen.read_text()) == {'name': 'web'}, seen.read_text()
     assert rig.launcher.of('start')[0].words[-1] == 'web', 'the same value runs'
+
+
+def test_arguments_that_are_not_an_object_are_shown_as_compact_json():
+    """Verify that arguments that are not an object, which a job line may still hold, are shown as compact JSON."""
+    assert gate_module.shown_args(['a', 1]) == '["a",1]', 'a list is shown whole'
+    assert gate_module.shown_args({'text': 'hi'}) == '{"text":"hi"}', 'an object is shown value by value'
+
+
+async def test_a_repeat_that_waited_for_a_failed_call_gets_the_same_error(rig, monkeypatch):
+    """Verify that a repeat arriving while the first call is still being checked gets that call's error, if it fails."""
+    async def slow_refusal(*_args):
+        await asyncio.sleep(0.05)
+        raise CallError(['target: the check failed late'])
+
+    monkeypatch.setattr(rig.gate, '_check_and_start', slow_refusal)
+    first, second = await asyncio.gather(rig.error(request_key='late-error-1'), rig.error(request_key='late-error-1'))
+    assert first is second, 'the repeat gets the very error the first call raised'
+    assert first.errors == ['target: the check failed late'], first.errors
+
+
+async def test_another_call_with_a_key_still_being_checked_is_a_conflict(rig):
+    """Verify that a different call sent with a key whose first call is still being checked waits, then conflicts."""
+    path = rig.setup.paths.commands / 'sample' / 'checked' / 'check.py'
+    path.write_text('import time\ntime.sleep(0.5)\n')
+    rig.setup.lock()
+    rig.quick('web')
+    first = asyncio.create_task(rig.run(cmd='sample.checked', args={'name': 'web'}, request_key='busy-key-1'))
+    await asyncio.sleep(0.1)
+    error = await rig.error(cmd='sample.checked', args={'name': 'db'}, request_key='busy-key-1')
+    job_id = (await first)['job_id']
+    assert error.errors == [f"request_key: 'busy-key-1' was used for another call, job {job_id}"], error.errors
+    assert events(rig.setup.storage, 'key_conflict')[-1]['job'] == job_id, 'the conflict is logged'
+
+
+async def test_a_manual_command_waits_even_with_no_channel_to_tell(rig):
+    """Verify that with no approval channels at all, a manual command still waits, to be decided on the gate machine."""
+    rig.gate.notify_approval = None
+    rig.gate.settle_approval = None
+    answer = await rig.run(cmd='sample.manual', args={})
+    assert answer['status'] == 'pending_approval', answer
+    assert await rig.gate.decide(answer['job_id'], False, who='shellgate', where='the gate machine') == 'rejected'
+    assert rig.announced == [] and rig.settled == [], 'there was no channel to tell'
+
+
+async def test_cancel_on_the_gate_machine_of_an_unknown_job(rig):
+    """Verify that `shell-gate cancel` with an id that is no job is refused, naming it."""
+    with pytest.raises(CallError) as caught:
+        await rig.gate.cancel_from_gate('j-000000000bad', sudo_user=None)
+    assert caught.value.errors == ["no such job 'j-000000000bad'"], caught.value.errors
+
+
+async def test_a_stop_that_does_not_finish_in_time_ends_the_job_unconfirmed(rig, monkeypatch):
+    """Verify that a cancel whose stop outlasts the budget ends the job `cancelled`, saying it may still run."""
+    async def never(*_args):
+        await asyncio.Event().wait()
+
+    rig.launcher.on('start', proc(started(), hang=True))
+    running = await rig.run(cmd='sample.slow', args={'seconds': 100}, wait_s=0)
+    monkeypatch.setattr(rig.runner, 'stop', never)
+    monkeypatch.setattr(gate_module, 'BUDGET_S', 2.05)
+    answer = await rig.gate.cancel_job('agent-vm', job_id=running['job_id'])
+    assert (answer['status'], answer['kill_confirmed']) == ('cancelled', False), answer
+    expected = 'cancelled by the agent; the stop did not finish in time, so the command may still run'
+    assert answer['reason'] == expected, answer['reason']
+
+
+async def test_a_refused_pack_is_listed_with_its_reason(rig):
+    """Verify that `list_packs` shows a pack the lock refuses, with why, next to the usable ones."""
+    path = rig.setup.paths.commands / 'sample' / 'echo' / 'command.yaml'
+    path.write_text(path.read_text() + '\n')
+    packs = rig.gate.list_packs()['packs'].split('\n')
+    assert packs == ['other  1 command  A second pack in the same repository.',
+                     'sample  refused  files no longer match packs.lock'], packs
+
+
+async def test_deciding_an_unknown_job_is_refused(rig):
+    """Verify that approving an id that is no job is refused, naming it."""
+    with pytest.raises(CallError) as caught:
+        await rig.gate.decide('j-000000000bad', True, who='shellgate', where='the gate machine')
+    assert caught.value.errors == ["no such job 'j-000000000bad'"], caught.value.errors
+
+
+async def test_deciding_a_withdrawn_job_says_how_it_ended(rig):
+    """Verify that an answer to a request the agent withdrew says the job was cancelled."""
+    answer = await rig.run(cmd='sample.manual', args={})
+    await rig.gate.cancel_job('agent-vm', job_id=answer['job_id'])
+    assert await rig.gate.decide(answer['job_id'], True, who='alice', where='telegram') == 'already cancelled'
+
+
+async def test_approving_a_command_since_removed_does_not_run_it(rig):
+    """Verify that a request approved after its command was removed ends `cancelled`, and nothing runs."""
+    answer = await rig.run(cmd='sample.manual', args={})
+    shutil.rmtree(rig.setup.paths.commands / 'sample')
+    rig.setup.lock()
+    outcome = await rig.gate.decide(answer['job_id'], True, who='alice', where='telegram')
+    assert outcome == 'approved, but the command changed while it waited for approval; it will not run', outcome
+    assert rig.launcher.of('start') == [], 'nothing ran'
+
+
+async def test_a_restart_leaves_ended_jobs_as_they_are(rig, setup, launcher, clock):
+    """Verify that at the next start, a job that had already ended is neither followed nor changed."""
+    rig.quick('done')
+    ended = await rig.run()
+    await rig.runner.shutdown()
+    again = GateRig(setup, launcher, clock)
+    await again.gate.recover()
+    final = await again.gate.wait_job('agent-vm', job_id=ended['job_id'], wait_s=0)
+    assert final['status'] == 'succeeded' and again.settled == [], final
+    assert launcher.of('read') == [], 'an ended job is not followed'
+
+
+async def test_another_call_waiting_on_a_key_whose_first_call_failed_runs_as_a_new_call(rig, monkeypatch):
+    """Verify that a different call waiting on a key whose first call ended in an error is checked as a new call."""
+    real = rig.gate._check_and_start  # pylint: disable=protected-access
+
+    async def first_fails(token, call, fingerprint_text, arrival):
+        if call['args'] == {'text': 'bad'}:
+            await asyncio.sleep(0.05)
+            raise CallError(['args.text: the check failed late'])
+        return await real(token, call, fingerprint_text, arrival)
+
+    monkeypatch.setattr(rig.gate, '_check_and_start', first_fails)
+    rig.quick('good')
+    failed, ran = await asyncio.gather(rig.error(args={'text': 'bad'}, request_key='shared-key-2'),
+                                       rig.run(args={'text': 'good'}, request_key='shared-key-2'))
+    assert failed.errors == ['args.text: the check failed late'], failed.errors
+    assert ran['status'] == 'succeeded' and 'repeat' not in ran, ran
+
+
+async def test_only_requests_past_their_time_expire(rig):
+    """Verify that the upkeep ends a request older than `expire_after_min` and leaves a newer one waiting."""
+    old = await rig.run(cmd='sample.manual', args={}, request_key='old-request-1')
+    rig.clock.advance(20 * 60)
+    new = await rig.run(cmd='sample.manual', args={}, request_key='new-request-1')
+    rig.clock.advance(10 * 60 + 1)
+    await rig.gate.expire_due()
+    assert (await rig.gate.wait_job('agent-vm', job_id=old['job_id'], wait_s=0))['status'] == 'expired', 'past 30 min'
+    waiting = await rig.gate.wait_job('agent-vm', job_id=new['job_id'], wait_s=0)
+    assert waiting['status'] == 'pending_approval', 'a newer request still waits'

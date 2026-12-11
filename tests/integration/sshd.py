@@ -59,14 +59,16 @@ class Sshd:
                     return self
             except OSError:
                 time.sleep(0.05)
-        raise RuntimeError(f'sshd did not start on port {self.port}')
+        raise RuntimeError(f'sshd did not start on port {self.port}')  # pragma: no cover - a broken test set-up
 
     def stop(self) -> None:
         """Stop the server."""
-        if self.process is not None:
-            self.process.terminate()
-            self.process.wait(timeout=10)
-            self.process = None
+        assert self.process is not None, 'the server was started'
+        self.process.terminate()
+        self.process.wait(timeout=10)
+        assert self.process.stderr is not None, 'stderr is a pipe'
+        self.process.stderr.close()
+        self.process = None
 
     def restart(self, env: dict[str, str]) -> None:
         """Start the server again with another environment for its sessions, keeping its port, keys and settings."""

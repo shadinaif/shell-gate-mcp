@@ -256,3 +256,28 @@ def test_no_match():
     answer = search(numbered(10), head=HEAD, pattern='nothing', ignore_case=False, max_matches=10, cursor=1, done=True,
                     clock=FakeClock().time)
     assert (answer['matches'], answer['cursor'], answer['truncated']) == ('[end: no lines]', 11, False), answer
+
+
+def test_a_slow_search_with_few_matches_stops_at_its_time_limit():
+    """Verify that a search finding few matches stops after 25 seconds, giving the first line it did not read."""
+    clock = FakeClock()
+    src = Lines((('o', 'hit' if n % 1000 == 1 else 'miss') for n in range(1, 10001)), clock=clock, step=10.0)
+    answer = search(src, head=HEAD, pattern='hit', ignore_case=False, max_matches=1000, cursor=1, done=True,
+                    clock=clock.time, limit_s=25.0)
+    assert answer['matches'] == '1  hit\n1001  hit\n2001  hit\n[end: line 2001]', answer['matches']
+    assert (answer['cursor'], answer['truncated']) == (3001, True), answer
+
+
+def test_a_search_ends_where_the_output_ends():
+    """Verify that a search stops at the last line it can read, even when the count says there are more."""
+    class Shorter(Lines):
+        """An output whose count is ahead of what can be read, as while lines are still being written."""
+
+        @property
+        def lines(self):
+            """Return a count larger than what can be read."""
+            return len(self.items) + 5
+
+    answer = search(Shorter([('o', 'hit')]), head=HEAD, pattern='hit', ignore_case=False, max_matches=10, cursor=1,
+                    done=False, clock=FakeClock().time)
+    assert (answer['matches'], answer['cursor'], answer['truncated']) == ('1  hit\n[end: line 1]', 7, False), answer

@@ -8,11 +8,25 @@ import pytest
 from cryptography import x509
 from cryptography.x509.oid import ExtendedKeyUsageOID
 
-from shell_gate.admin import jump_init, rotate_key, target_add, target_init, target_test, tls_command, tls_init
+from shell_gate.admin import (
+    PROBE_TEXT,
+    jump_add,
+    jump_init,
+    jump_rotate_key,
+    jump_test,
+    reach_all,
+    rotate_key,
+    scan_host_key,
+    target_add,
+    target_init,
+    target_test,
+    tls_command,
+    tls_init,
+)
 from shell_gate.audit import AuditLog
 from shell_gate.config import parse_config
 from shell_gate.hostkeys import fingerprint, pinned_keys
-from tests.helpers import UNREACHABLE, events, exit_frame, frame, proc, started, write_private
+from tests.helpers import UNREACHABLE, events, exit_frame, frame, free_port, make_cert, proc, started, write_private
 
 HOST_KEY = 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl'
 SSH_TARGET = {'protocol': 'ssh', 'description': 'The LXD host.', 'host': '192.168.1.20', 'user': 'shellgate'}
@@ -327,3 +341,164 @@ async def test_rotate_key_switches_only_once_the_new_key_works(ssh, launcher):
     assert setup.paths.target_key('lxd-host').read_text() != 'old key', 'the new key took over'
     assert 'restrict,from="192.168.1.10"' in again.text, 'the new line is printed to add on the target'
     assert events(setup.storage, 'target_rotate_key')[-1]['fingerprint'].startswith('SHA256:'), 'logged'
+
+
+def test_jump_init_works_on_jump_hosts_only_and_never_overwrites_a_key(ssh):
+    """Verify that `jump init` refuses a name that is no jump host, and a key that exists, pointing at rotate-key."""
+    setup, config, audit = ssh
+    with pytest.raises(RuntimeError) as caught:
+        jump_init(setup.paths, config, 'lxd-host', from_address='192.168.1.10', say=print, audit=audit)
+    assert str(caught.value) == 'lxd-host is not a jump host of this instance', str(caught.value)
+    write_private(setup.paths.jump_key('bastion'), 'old')
+    with pytest.raises(RuntimeError) as caught:
+        jump_init(setup.paths, config, 'bastion', from_address='192.168.1.10', say=print, audit=audit)
+    assert 'shell-gate jump rotate-key bastion' in str(caught.value), str(caught.value)
+
+
+async def test_jump_add_pins_the_key_after_a_yes(ssh):
+    """Verify that `jump add` shows the jump host's key, pins it after a yes, and logs it; a no saves nothing."""
+    setup, config, audit = ssh
+
+    async def scan(host, port, jump):
+        assert (host, port, jump) == ('203.0.113.5', 22, None), (host, port, jump)
+        return [f'203.0.113.5 {HOST_KEY}']
+
+    assert not await jump_add(setup.paths, config, 'bastion', ask=Console('n').ask, say=print, audit=audit, scan=scan)
+    assert pinned_keys(setup.paths.known_hosts, '203.0.113.5', 22) == [], 'a no saves nothing'
+    assert await jump_add(setup.paths, config, 'bastion', ask=Console('y').ask, say=print, audit=audit, scan=scan)
+    assert pinned_keys(setup.paths.known_hosts, '203.0.113.5', 22) == [HOST_KEY], 'the key is pinned'
+    assert events(setup.storage, 'jump_add')[-1]['fingerprint'] == fingerprint(HOST_KEY), 'logged'
+    with pytest.raises(RuntimeError):
+        await jump_add(setup.paths, config, 'nowhere', ask=Console('y').ask, say=print, audit=audit, scan=scan)
+
+
+async def test_a_host_that_offers_no_key_pins_nothing(ssh):
+    """Verify that a host that cannot be reached, scanned for real, offers no key, and nothing is asked or saved."""
+    setup, config, audit = ssh
+    port = free_port()
+    lines = await scan_host_key(setup.paths, '127.0.0.1', port, None)
+    assert lines == [], lines
+    setup.change(targets={'here': setup.config['targets']['here'],
+                          'lxd-host': dict(SSH_TARGET, host='127.0.0.1', port=port)})
+    config = parse_config(setup.raw, setup.paths)
+    console = Console()
+    assert not await target_add(setup.paths, config, 'lxd-host', ask=console.ask, say=console.say, audit=audit)
+    assert console.lines == [f'lxd-host at 127.0.0.1 port {port} offered no host key; check that it can be reached']
+
+
+def test_a_certificate_made_by_hand_keeps_its_names_and_gains_the_address(setup):
+    """Verify that renewing a certificate that does not name the listen address adds it first, keeping the others."""
+    make_cert(setup.paths.tls_cert, setup.paths.tls_key, ['gate.example.com'])
+    console = Console('y')
+    assert tls_command(setup.paths, parse_config(setup.raw, setup.paths), [], ask=console.ask, say=console.say,
+                       audit=AuditLog(setup.storage / 'audit.log'))
+    assert 'names: 127.0.0.1, gate.example.com' in console.text, console.text
+
+
+@pytest.mark.parametrize(('change', 'words'), [
+    (lambda launcher: launcher.scripts.update(start=[proc(code=255, stderr=UNREACHABLE)]),
+     'FAILED  a command, as exec runs one: the target cannot be reached'),
+    (lambda launcher: launcher.scripts.update(start=[proc(started(), exit_frame(code=127), stderr='true: not found')]),
+     'FAILED  a command, as exec runs one: the exec kind did not run: the connection failed: true: not found'),
+    (lambda launcher: launcher.scripts.update(start=[proc(started(), exit_frame()), proc(started(), exit_frame()),
+                                                     proc(frame('HELLO'), frame('NOKEEPER'))]),
+     'FAILED  a job outlives its connection and stops: the test job did not start'),
+    (lambda launcher: launcher.scripts.update(start=[proc(started(), exit_frame()), proc(started(), exit_frame()),
+                                                     proc(code=255, stderr=UNREACHABLE)]),
+     'FAILED  a job outlives its connection and stops: the target cannot be reached'),
+    (lambda launcher: launcher.scripts.update(stop=[proc(code=255, stderr=UNREACHABLE)]),
+     'FAILED  a job outlives its connection and stops: the test job did not stop: the target cannot be reached'),
+    (lambda launcher: launcher.scripts.update(stop=[proc(frame('STOP', 'group', '0'))]),
+     "FAILED  a job outlives its connection and stops: the test job did not stop: the command's group did not end"),
+])
+async def test_each_later_step_of_target_test_names_its_failure(ssh, launcher, change, words):
+    """Verify that a failure after the probe, in the exec, script or survival step, is named with its step."""
+    script_a_good_target(launcher)
+    change(launcher)
+    ok, text = await run_test(ssh, launcher)
+    assert not ok and words in text, text
+
+
+async def test_target_test_of_an_unknown_target(ssh, launcher):
+    """Verify that `target test` of a name that is no target is refused."""
+    setup, config, audit = ssh
+    with pytest.raises(RuntimeError) as caught:
+        await target_test(setup.paths, config, 'nowhere', launcher=launcher, say=print, audit=audit)
+    assert str(caught.value) == 'nowhere is not a target of this instance', str(caught.value)
+
+
+@pytest.mark.parametrize(('script', 'ok', 'words'), [
+    (proc(code=1, stderr=''), True, 'ok      jump host bastion takes its key and runs no command'),
+    (proc(code=0), True, 'the key for jump host bastion can run commands there'),
+    (proc(code=255, stderr=UNREACHABLE), False, 'FAILED  jump host bastion: the target cannot be reached'),
+])
+async def test_jump_test(ssh, launcher, script, ok, words):
+    """Verify that `jump test` passes a forward-only key, warns about one that runs commands, and names a fault."""
+    setup, config, audit = ssh
+    launcher.on('', script)
+    console = Console()
+    assert await jump_test(setup.paths, config, 'bastion', launcher=launcher, say=console.say, audit=audit) is ok
+    assert words in console.text, console.text
+    assert events(setup.storage, 'jump_test')[-1]['ok'] is ok, 'every test is logged'
+    with pytest.raises(RuntimeError):
+        await jump_test(setup.paths, config, 'nowhere', launcher=launcher, say=print, audit=audit)
+
+
+async def test_reach_all_tests_every_jump_host_and_ssh_target(ssh, launcher):
+    """Verify that the reach check tests each jump host and each SSH target, each line marked with its name."""
+    setup, _, audit = ssh
+    config, _ = prepared(setup, launcher)
+    launcher.on('', proc(code=1))
+    script_a_good_target(launcher, quote=PROBE_TEXT)
+    console = Console()
+    assert await reach_all(setup.paths, config, launcher=launcher, say=console.say, audit=audit) == {'lxd-host': True}
+    assert console.lines[0] == 'bastion: ok      jump host bastion takes its key and runs no command', console.lines
+    assert all(line.startswith('lxd-host: ') for line in console.lines[1:]), console.lines
+
+
+async def test_jump_rotate_key_switches_only_once_the_new_key_works(ssh, launcher):
+    """Verify that a jump host's key is replaced only once a connection with the new one works."""
+    setup, config, audit = ssh
+    write_private(setup.paths.jump_key('bastion'), 'old key')
+    launcher.on('', proc(code=255, stderr='shellgate@h: Permission denied (publickey).'))
+    console = Console('')
+    assert not await jump_rotate_key(setup.paths, config, 'bastion', ask=console.ask, say=console.say, audit=audit,
+                                     launcher=launcher, from_address='192.168.1.10')
+    assert setup.paths.jump_key('bastion').read_text() == 'old key', 'a failed rotation keeps the old key'
+    assert 'FAILED  the new key does not work yet, so the old one stays: the key was refused' in console.text
+    launcher.on('', proc(code=1))
+    again = Console('')
+    assert await jump_rotate_key(setup.paths, config, 'bastion', ask=again.ask, say=again.say, audit=audit,
+                                 launcher=launcher, from_address='192.168.1.10')
+    assert setup.paths.jump_key('bastion').read_text() != 'old key', 'the new key took over'
+    assert 'restrict,port-forwarding,command="false",from="192.168.1.10"' in again.text, again.text
+    assert events(setup.storage, 'jump_rotate_key')[-1]['fingerprint'].startswith('SHA256:'), 'logged'
+    with pytest.raises(RuntimeError):
+        await jump_rotate_key(setup.paths, config, 'nowhere', ask=again.ask, say=print, audit=audit,
+                              launcher=launcher, from_address='192.168.1.10')
+
+
+async def test_a_scan_through_a_jump_host_goes_through_it_and_reads_every_key(ssh, monkeypatch):
+    """Verify that scanning a host behind a jump host goes through it with its own key, and reads each key offered."""
+    setup, config, _ = ssh
+    seen = []
+
+    class Finished:
+        """A finished `ssh` process."""
+
+        async def wait(self):
+            """Return at once."""
+            return 255
+
+    async def run(*argv, **kwargs):
+        seen.append(argv)
+        found = next(word for word in argv if word.startswith('UserKnownHostsFile=')).split('=', 1)[1]
+        with open(found, 'w', encoding='utf-8') as known:
+            known.write(f'\n10.0.0.2 {HOST_KEY}\n10.0.0.2 ecdsa-sha2-nistp256 AAAAE2Vj\n')
+        return Finished()
+
+    monkeypatch.setattr('shell_gate.admin.asyncio.create_subprocess_exec', run)
+    lines = await scan_host_key(setup.paths, '10.0.0.2', 2222, config.jump_hosts['bastion'])
+    assert lines == [f'[10.0.0.2]:2222 {HOST_KEY}', '[10.0.0.2]:2222 ecdsa-sha2-nistp256 AAAAE2Vj'], lines
+    proxy = next(word for word in seen[0] if word.startswith('ProxyCommand='))
+    assert str(setup.paths.jump_key('bastion')) in proxy and '203.0.113.5' in proxy, proxy

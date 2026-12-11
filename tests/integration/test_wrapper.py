@@ -239,7 +239,7 @@ async def test_the_keeper_killed_before_go(lab, target):
         keeper = int(out.decode().split()[0])
         ran = lab.as_target(target, f"test -e '{folder}/ran' && echo yes").strip() == 'yes'
         lab.signal(target, keeper, 'KILL')
-        if ran:
+        if ran:  # pragma: no cover - only when a try came too late, which the busy loop makes rare
             await lab.gate.cancel_job('agent-vm', job_id=answer['job_id'])
             continue
         final = await lab.final(answer['job_id'])
@@ -247,7 +247,7 @@ async def test_the_keeper_killed_before_go(lab, target):
         assert final['reason'] == "the job's keeper was killed before the command started", final
         assert lab.as_target(target, f"test -e '{folder}/ran' && echo yes").strip() == '', 'the command never ran'
         return
-    pytest.fail('the keeper could not be paused before go in 20 tries')
+    pytest.fail('the keeper could not be paused before go in 20 tries')  # pragma: no cover - a failing test
 
 
 async def test_a_paused_keeper_stops_its_job_as_soon_as_it_runs_again(lab, target):

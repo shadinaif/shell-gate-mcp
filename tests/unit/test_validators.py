@@ -1,16 +1,16 @@
 """Tests for argument validators: the process, its clean environment, its limits and the `UsedBy` guard."""
 import json
-import os
 import textwrap
 import time
 
+import psutil
 import pytest
 
 from shell_gate.packs import find_command, pack_hash
 from shell_gate.paths import FIXED_PATH
 from shell_gate.usedby import UsedBy, UsedByError
 from shell_gate.validators import run_validator
-from tests.helpers import HOME
+from tests.helpers import HOME, eventually
 
 
 def lookup(setup, cmd='sample.checked'):
@@ -134,6 +134,14 @@ async def test_validator_stderr_kb_changes_the_limit(setup):
     assert (await validate(setup, {'name': 'web'}, stderr_kb=8)).reason == 'y' * 3000, 'all of it fits in 8 KB'
 
 
+def ended(pid):
+    """Return whether a process has ended: gone, or a zombie its new parent has not reaped yet."""
+    try:
+        return psutil.Process(pid).status() == psutil.STATUS_ZOMBIE
+    except psutil.NoSuchProcess:
+        return True
+
+
 async def test_a_validator_past_its_limit_is_stopped(setup, tmp_path):
     """Verify that a validator running past its time limit is killed with its children, and the request denied."""
     pids = tmp_path / 'pids'
@@ -147,9 +155,7 @@ async def test_a_validator_past_its_limit_is_stopped(setup, tmp_path):
     verdict = await validate(setup, {'name': 'web'}, limit_s=1.0)
     assert time.monotonic() - started < 5, 'the validator must be stopped at its limit'
     assert (verdict.accepted, verdict.reason) == (False, 'validator timed out after 1 s'), verdict
-    for pid in map(int, pids.read_text().split()):
-        with pytest.raises(ProcessLookupError):
-            os.kill(pid, 0)
+    await eventually(lambda: all(ended(pid) for pid in map(int, pids.read_text().split())), 5)
 
 
 async def test_a_validator_past_the_budget_is_stopped(setup):
@@ -225,3 +231,21 @@ def test_the_guard_refuses_a_missing_list(tmp_path, monkeypatch):
     with pytest.raises(UsedByError) as caught:
         UsedBy(str(path))
     assert 'lxd/_helpers/instances.yaml' in str(caught.value), str(caught.value)
+
+
+async def test_a_validator_that_cannot_start_denies(setup, monkeypatch):
+    """Verify that a validator the system cannot start denies the request, with the system's reason."""
+    async def refuse(*_argv, **_kwargs):
+        raise OSError(24, 'Too many open files')
+
+    monkeypatch.setattr('shell_gate.validators.asyncio.create_subprocess_exec', refuse)
+    verdict = await validate(setup, {'name': 'web'})
+    assert not verdict.accepted, 'a validator that never ran must not accept'
+    assert verdict.reason == 'validator could not start: [Errno 24] Too many open files', verdict.reason
+
+
+async def test_a_validator_that_ignores_its_stdin_decides_by_its_exit_code(setup):
+    """Verify that a validator that closes stdin before reading it is judged by its exit code, not the broken pipe."""
+    replace_validator(setup, 'import os\nos.close(0)\n')
+    verdict = await validate(setup, {'name': 'x' * 400_000})
+    assert verdict.accepted, verdict.reason

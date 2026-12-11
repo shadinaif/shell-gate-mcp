@@ -151,3 +151,51 @@ def test_summary_counts_what_deserves_attention():
 def test_a_quiet_period_says_so():
     """Verify that a summary with nothing to report says so."""
     assert summary([entry('ended', job='j-1', status='succeeded')]) == ['Nothing that deserves attention.'], 'quiet'
+
+
+def test_rotated_files_alone_are_read_when_the_log_itself_is_gone(tmp_path):
+    """Verify that the rotated files are still read when `audit.log` itself is missing, as just after a rotation."""
+    write(tmp_path / 'audit.log.1', entry('only', 0))
+    assert [path.name for path in files(tmp_path)] == ['audit.log.1'], files(tmp_path)
+    assert files(tmp_path / 'missing') == [], 'a storage folder that does not exist has no files'
+
+
+def test_lines_that_are_not_entries_are_skipped(tmp_path):
+    """Verify that a cut line, or JSON that is not an object, is skipped and the entries around it are kept."""
+    (tmp_path / 'audit.log').write_text(json.dumps(entry('first')) + '\n{"time": "2027-01\n[1, 2]\n' +
+                                        json.dumps(entry('last', 5)) + '\n', encoding='utf-8')
+    assert [item['event'] for item in entries(tmp_path)] == ['first', 'last'], list(entries(tmp_path))
+
+
+def test_an_entry_with_no_readable_time_counts_as_oldest():
+    """Verify that `--since` leaves out an entry whose time is missing or unreadable, rather than failing."""
+    items = [{'event': 'odd'}, {'time': 'yesterday', 'event': 'odder'}, entry('kept', 100)]
+    assert [item['event'] for item in selected(items, since=3600, now=T0 + 200)] == ['kept'], 'only the timed entry'
+
+
+def test_the_other_kinds_of_line():
+    """Verify the readable lines of a denial, a refused call, an ending with a reason, and any other event."""
+    denied = readable(entry('denied', job='j-2', cmd='a.c', args={'name': 'db'}, target='t', reason='protected\x1b'))
+    assert denied.endswith('denied  a.c {"name":"db"}  target: t  protected\\x1b'), denied
+    refused = readable(entry('refused_call', tool='run_command', errors=['cmd: bad', 'args: worse'], token='vm'))
+    assert refused.endswith('-  refused_call  run_command  cmd: bad; args: worse'), refused
+    ended = readable(entry('ended', job='j-3', status='lost', exit_code=None, reason='its target was removed'))
+    assert ended.endswith('j-3  ended  lost  its target was removed'), ended
+    other = readable(entry('token_created', name='ci', note=None, scopes=['a']))
+    assert other.endswith('-  token_created  name=ci  scopes=["a"]'), other
+    bare = readable({'time': utc_stamp(T0), 'event': 'started'})
+    assert bare == '2027-01-15 08:00:00  -  started', bare
+
+
+async def test_follow_skips_a_line_that_is_not_json(tmp_path):
+    """Verify that `--follow` skips a line it cannot read and keeps printing the ones after it."""
+    path = tmp_path / 'audit.log'
+    said = []
+    stop = asyncio.Event()
+    task = asyncio.create_task(follow(tmp_path, said.append, stop=stop, poll_s=0.02))
+    await asyncio.sleep(0.05)
+    path.write_text('not json\n' + json.dumps(entry('after', job='j-1')) + '\n', encoding='utf-8')
+    await asyncio.sleep(0.1)
+    stop.set()
+    await task
+    assert [line.split('  ')[2] for line in said] == ['after'], said

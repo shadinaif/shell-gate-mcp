@@ -1,10 +1,13 @@
 """`shell-gate serve`: the startup checks, then the server, its channels, its control socket and its upkeep."""
 import asyncio
+import contextlib
 import fcntl
 import os
 import pwd
+import signal
 import sys
 import time
+from collections.abc import Iterator
 from pathlib import Path
 from typing import IO, Any
 
@@ -66,6 +69,19 @@ def build_adapter(name: str, channel: Any) -> Adapter:
     from shell_gate.slack import Slack  # pylint: disable=import-outside-toplevel
     assert isinstance(channel, SlackChannel)
     return Slack(channel)
+
+
+class _Server(uvicorn.Server):
+    """uvicorn's server, with `TERM` and `INT` left to the layer.
+
+    uvicorn raises a signal it caught again once it has stopped serving, which ends the process before the layer can
+    close its channels and log that it stopped.
+    """
+
+    @contextlib.contextmanager
+    def capture_signals(self) -> Iterator[None]:
+        """Leave the signals to the layer."""
+        yield
 
 
 class Instance:  # pylint: disable=too-many-instance-attributes
@@ -205,6 +221,11 @@ class Instance:  # pylint: disable=too-many-instance-attributes
                 last_clean = time.monotonic()
                 self.clean_up()
 
+    def stop(self) -> None:
+        """Stop serving, as on `TERM` from a service manager or `INT` from a terminal; the rest closes down after."""
+        if self.uvicorn is not None:
+            self.uvicorn.should_exit = True
+
     def clean_up(self) -> None:
         """Remove finished job folders older than `keep_jobs_days`, and log how many."""
         removed = self.store.remove_finished(self.gate.config.storage.keep_jobs_days, time.time())
@@ -232,7 +253,10 @@ class Instance:  # pylint: disable=too-many-instance-attributes
         settings = uvicorn.Config(self.front, lifespan='off', loop='asyncio', http='h11', log_level='warning',
                                   access_log=False, ssl_context_factory=(lambda _c, _d: tls) if tls else None,
                                   timeout_graceful_shutdown=5)
-        self.uvicorn = uvicorn.Server(settings)
+        self.uvicorn = _Server(settings)
+        loop = asyncio.get_running_loop()
+        for number in (signal.SIGTERM, signal.SIGINT):
+            loop.add_signal_handler(number, self.stop)
         keeper = asyncio.ensure_future(self.housekeeping())
         scheme = 'https' if tls else 'http'
         host = f'[{listen.address}]' if ':' in listen.address else listen.address
@@ -242,6 +266,8 @@ class Instance:  # pylint: disable=too-many-instance-attributes
             async with self.manager.run():
                 await self.uvicorn.serve(sockets=[sock])
         finally:
+            for number in (signal.SIGTERM, signal.SIGINT):
+                loop.remove_signal_handler(number)
             keeper.cancel()
             await asyncio.gather(keeper, return_exceptions=True)
             await self.runner.shutdown()

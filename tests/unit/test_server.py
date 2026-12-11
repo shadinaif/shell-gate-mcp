@@ -26,6 +26,12 @@ def test_allowed_compares_exact_addresses():
     assert allowed('fd00::5', ['FD00:0::5']), 'IPv6 addresses compare as addresses, not as text'
 
 
+def test_a_peer_that_is_not_an_address_is_never_allowed():
+    """Verify that a peer the server cannot read as an address, such as a Unix socket's, is refused."""
+    assert not allowed('unknown', ['10.50.130.123']), 'a peer that is not an address is refused'
+    assert not allowed('10.50.130.123', ['not-an-address']), 'a listed entry that is not an address matches nothing'
+
+
 def test_a_connection_from_outside_allow_from_is_closed_at_accept(tmp_path, clock):
     """Verify that an unlisted client is closed as soon as it is accepted, before any byte is read, and logged."""
     log = AuditLog(tmp_path / 'audit.log', clock=clock.time)
@@ -83,6 +89,15 @@ def test_a_port_in_use_stops_startup_naming_it(tmp_path, clock):
     assert str(caught.value) == f'port {port} on 127.0.0.1 is already in use', str(caught.value)
 
 
+def test_an_address_not_on_this_machine_stops_startup_naming_it(tmp_path, clock):
+    """Verify that an address the machine does not have is refused with the system's reason, naming it."""
+    cap = RefusalCap(AuditLog(tmp_path / 'audit.log', clock=clock.time), 'connection_refused', clock=clock.time)
+    with pytest.raises(ListenError) as caught:
+        listening_socket('192.0.2.1', free_port(), allow_from=lambda: ['127.0.0.1'], refused=cap)
+    assert str(caught.value).startswith('cannot listen on 192.0.2.1 port '), str(caught.value)
+    assert str(caught.value).endswith(': Cannot assign requested address'), str(caught.value)
+
+
 def test_tls_is_1_3_only(tmp_path):
     """Verify that the server's TLS context refuses every version older than 1.3."""
     from shell_gate.admin import tls_init  # pylint: disable=import-outside-toplevel
@@ -99,12 +114,7 @@ class Inner:
         self.seen = []
 
     async def __call__(self, scope, receive, send):
-        body = b''
-        while True:
-            message = await receive()
-            body += message.get('body', b'')
-            if not message.get('more_body'):
-                break
+        body = (await receive())['body']
         self.seen.append((scope.get('shell_gate.token'), len(body)))
         await send({'type': 'http.response.start', 'status': 200, 'headers': [(b'content-type', b'text/plain')]})
         await send({'type': 'http.response.body', 'body': b'ok'})
@@ -122,7 +132,7 @@ def front(tmp_path, clock):
     app = Front(inner, tokens=tokens, audit=log, max_request_kb=lambda: 1, clock=clock.time)
     client = httpx.AsyncClient(transport=httpx.ASGITransport(app=app, client=('10.50.130.123', 40000)),
                                base_url='http://10.50.130.1:8750')
-    return {'client': client, 'inner': inner, 'valid': valid, 'revoked': revoked, 'path': tmp_path}
+    return {'client': client, 'inner': inner, 'valid': valid, 'revoked': revoked, 'path': tmp_path, 'app': app}
 
 
 def auth(token):
@@ -193,13 +203,23 @@ async def test_an_oversized_request_with_content_length_is_refused_unread(front)
 async def test_an_oversized_chunked_request_is_refused_once_it_passes_the_limit(front):
     """Verify that a body with no `Content-Length` is counted as it arrives and refused once it passes the limit."""
     async def chunks():
-        for _ in range(100):
-            yield b'y' * 100
+        yield b'y' * 600
+        yield b'y' * 600
 
     response = await front['client'].post('/mcp', content=chunks(), headers=auth(front['valid']))
     assert response.status_code == 413 and front['inner'].seen == [], response.status_code
     line = events(front['path'], 'oversized')[-1]
-    assert line['token'] == 'agent-vm' and 1024 < line['size'] <= 1124, line
+    assert (line['token'], line['size']) == ('agent-vm', 1200), 'refused at the chunk that passed the limit'
+
+
+async def test_a_chunked_request_within_the_limit_reaches_the_server_whole(front):
+    """Verify that a body with no `Content-Length` that stays within `max_request_kb` reaches the MCP server whole."""
+    async def chunks():
+        yield b'y' * 300
+        yield b'y' * 300
+
+    response = await front['client'].post('/mcp', content=chunks(), headers=auth(front['valid']))
+    assert response.status_code == 200 and front['inner'].seen == [('agent-vm', 600)], front['inner'].seen
 
 
 async def test_an_oversized_request_without_a_token_is_a_bad_token(front):
@@ -295,3 +315,47 @@ async def test_an_unknown_tool_stays_a_protocol_error(mcp_client):
     """Verify that a call to a tool that does not exist is answered as an error by the SDK, not as a job."""
     _, body = await rpc(mcp_client, 'tools/call', {'name': 'shell', 'arguments': {'cmd': 'id'}})
     assert 'error' in body or body['result']['isError'] is True, body
+
+
+async def test_a_lifespan_message_is_left_alone(front):
+    """Verify that the front answers only HTTP requests, leaving the server's own lifespan messages unanswered."""
+    assert await front['app']({'type': 'lifespan'}, None, None) is None, 'nothing is read or sent'
+
+
+def asgi_request(token, more):
+    """Return the scope of a POST to `/mcp` with a token, and a receive that gives `more` after an empty start."""
+    scope = {'type': 'http', 'method': 'POST', 'path': '/mcp', 'client': ('10.50.130.123', 40000),
+             'headers': [(b'authorization', f'Bearer {token}'.encode())]}
+    messages = [{'type': 'http.request', 'body': b'{}', 'more_body': True}, *more]
+
+    async def receive():
+        return messages.pop(0)
+
+    return scope, receive
+
+
+async def test_a_client_gone_mid_body_hands_on_what_arrived(front):
+    """Verify that a client disconnecting while its body is read hands the server what had arrived by then."""
+    scope, receive = asgi_request(front['valid'], [{'type': 'http.disconnect'}])
+    sent = []
+
+    async def send(message):
+        sent.append(message)
+
+    await front['app'](scope, receive, send)
+    assert front['inner'].seen == [('agent-vm', 2)], front['inner'].seen
+
+
+async def test_the_server_hears_of_a_disconnect_after_the_body(front):
+    """Verify that once the body is handed on, the server's next receive is the client's own next message."""
+    heard = []
+
+    async def listening(_scope, receive, _send):
+        heard.append(await receive())
+        heard.append(await receive())
+
+    front['app'].inner = listening
+    scope, receive = asgi_request(front['valid'], [{'type': 'http.request', 'body': b'', 'more_body': False},
+                                                   {'type': 'http.disconnect'}])
+    await front['app'](scope, receive, None)
+    assert heard == [{'type': 'http.request', 'body': b'{}', 'more_body': False}, {'type': 'http.disconnect'}], heard

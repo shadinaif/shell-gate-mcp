@@ -1,8 +1,16 @@
 """Tests for the startup checks, with a fake system in place of the machine's users, sudo, bash and interfaces."""
 # pylint: disable=redefined-outer-name,use-implicit-booleaness-not-comparison
+import datetime
+import ipaddress
+import socket
 import stat
+import subprocess
 
 import pytest
+from cryptography import x509
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import ec
+from cryptography.x509.oid import NameOID
 
 from shell_gate.startup import LOOPBACK_WARNING, SystemProbe, check_instance, platform_problem, wait_for_address
 from tests.helpers import HOME, USER, make_cert, write_private
@@ -377,3 +385,207 @@ def test_the_real_probe_sees_this_machine():
     assert any(version.startswith('5.') for _, version in probe.local_bashes()), probe.local_bashes()
     assert probe.extra_installed('telegram') and probe.extra_installed('slack'), 'the tests install both extras'
     assert probe.port_free('127.0.0.1', 0), 'any free port can be listened on'
+
+
+def bare_cert(setup, address='10.50.130.1', alt=None, constraints=True):
+    """Place a certificate with only the extensions asked for, as a person might make by hand, and turn TLS on."""
+    private = ec.generate_private_key(ec.SECP256R1())
+    start = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(days=1)
+    subject = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, address)])
+    builder = (x509.CertificateBuilder().subject_name(subject).issuer_name(subject).public_key(private.public_key())
+               .serial_number(x509.random_serial_number()).not_valid_before(start)
+               .not_valid_after(start + datetime.timedelta(days=90)))
+    if alt is not None:
+        builder = builder.add_extension(x509.SubjectAlternativeName(alt), critical=False)
+    if constraints:
+        builder = builder.add_extension(x509.BasicConstraints(ca=False, path_length=None), critical=True)
+    setup.paths.tls_cert.write_bytes(builder.sign(private, hashes.SHA256()).public_bytes(serialization.Encoding.PEM))
+    write_private(setup.paths.tls_key, private.private_bytes(
+        serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()))
+    setup.change(listen=listen(address=address, allow_from=['10.50.130.123'],
+                               tls={'cert': 'keys/tls_cert.pem', 'key': 'keys/tls_key.pem'}))
+
+
+def test_a_certificate_with_no_alternative_names_names_nothing(setup):
+    """Verify that a certificate naming its address only as its common name stops startup, as clients ignore that."""
+    bare_cert(setup)
+    found = problems(setup)
+    assert any('does not name 10.50.130.1' in problem for problem in found), found
+
+
+def test_a_certificate_naming_the_address_among_others_passes(setup):
+    """Verify that the address is found among several names, written as an IP address or as text."""
+    bare_cert(setup, alt=[x509.IPAddress(ipaddress.ip_address('10.9.9.9')), x509.DNSName('gate.example.com'),
+                          x509.IPAddress(ipaddress.ip_address('10.50.130.1'))])
+    assert problems(setup) == [], problems(setup)
+    bare_cert(setup, alt=[x509.DNSName('10.50.130.1')])
+    assert problems(setup) == [], 'an address written as a DNS name is still its name'
+
+
+def test_a_certificate_with_no_basic_constraints_is_not_an_authority(setup):
+    """Verify that a certificate leaving out basic constraints and key usage is taken as unable to sign others."""
+    bare_cert(setup, alt=[x509.IPAddress(ipaddress.ip_address('10.50.130.1'))], constraints=False)
+    _, report = check(setup)
+    assert (report.problems, listen_warnings(report)) == ([], []), report
+
+
+def test_a_jump_host_with_its_key_and_host_key_passes(setup):
+    """Verify that a jump host whose key and host key are in place passes."""
+    ssh_setup(setup)
+    setup.change(jump_hosts={'bastion': {'host': '203.0.113.5', 'user': 'shellgate'}})
+    write_private(setup.paths.jump_key('bastion'), 'key')
+    with setup.paths.known_hosts.open('a') as known:
+        known.write(f'203.0.113.5 {ED25519_LINE}\n')
+    assert problems(setup) == [], problems(setup)
+
+
+def test_a_jump_key_others_can_read(setup):
+    """Verify that a jump host's key readable by anyone but its owner stops startup."""
+    ssh_setup(setup)
+    setup.change(jump_hosts={'bastion': {'host': '203.0.113.5', 'user': 'shellgate'}})
+    key = write_private(setup.paths.jump_key('bastion'), 'key')
+    key.chmod(0o644)
+    assert f'{key} can be read by others than its owner; run chmod 600 {key}' in problems(setup), problems(setup)
+
+
+def test_bash_is_looked_for_once_for_every_self_target(setup):
+    """Verify that two `self` targets look for bash once, and both pass with the bash 5 found."""
+    class Counting(FakeProbe):
+        """A probe that counts how often bash is looked for."""
+
+        looked = 0
+
+        def local_bashes(self):
+            """Count a look and return the bash found."""
+            self.looked += 1
+            return super().local_bashes()
+
+    setup.change(targets={'here': setup.config['targets']['here'],
+                          'there': {'protocol': 'self', 'description': 'x', 'run_as': 'shellgate-local'}},
+                 target_groups={'all': ['here', 'there']})
+    probe = Counting()
+    assert problems(setup, probe=probe) == [] and probe.looked == 1, probe.looked
+
+
+def test_an_override_naming_an_installed_pack_passes(setup):
+    """Verify that an override naming a pack that is installed is no problem."""
+    setup.change(command_overrides={'execution': {'packs': {'sample': 'manual'}}})
+    assert problems(setup) == [], problems(setup)
+
+
+def test_a_channel_whose_extra_is_installed_passes(setup):
+    """Verify that a listed channel whose extra is installed is no problem."""
+    setup.change(approvals={'channels': {'telegram': {'bot_token': '1:A', 'chat_id': 5, 'allowed_users': [7]}}})
+    assert problems(setup) == [], problems(setup)
+
+
+def test_a_storage_folder_that_cannot_be_made(setup, tmp_path):
+    """Verify that a storage folder that cannot be created stops startup, with the system's reason."""
+    blocker = tmp_path / 'a-file'
+    blocker.write_text('')
+    setup.change(storage={'dir': str(blocker / 'state')})
+    found = problems(setup)
+    assert any(problem.startswith(f'the storage folder {blocker / "state"} could not be created: ')
+               for problem in found), found
+
+
+def test_a_storage_folder_that_cannot_be_written(setup, tmp_path):
+    """Verify that an owner-only storage folder the layer cannot write to stops startup."""
+    folder = tmp_path / 'read-only'
+    folder.mkdir(mode=0o500)
+    setup.change(storage={'dir': str(folder)})
+    try:
+        assert f'the storage folder {folder} is not writable' in problems(setup), problems(setup)
+    finally:
+        folder.chmod(0o700)
+
+
+def test_the_configuration_must_not_sit_inside_the_job_folders(setup):
+    """Verify that a configuration file inside the job folders is refused, as jobs write there."""
+    inside = setup.storage / 'jobs' / 'config.yaml'
+    write_private(inside, setup.raw)
+    setup.paths = type(setup.paths)(inside)
+    assert 'config.yaml must not sit inside commands/ or the job folders' in problems(setup), problems(setup)
+
+
+@pytest.mark.parametrize('changes', [
+    {'listen': listen(address='gate.example.com')},
+    {'listen': None},
+])
+def test_a_broken_configuration_with_no_usable_address_does_not_check_it(setup, changes):
+    """Verify that a configuration that does not parse, and has no address to look for, reports its own problems."""
+    setup.change(default_target='nowhere', **changes)
+    config, report = check(setup, probe=FakeProbe(addresses=['127.0.0.1']))
+    assert config is None and not any('not on any interface' in problem for problem in report.problems), report
+
+
+def test_a_configuration_that_is_not_yaml_reports_its_problem(setup):
+    """Verify that a file that is not YAML is reported, with no address looked for."""
+    setup.paths.config.write_text('listen: [unclosed\n')
+    config, report = check(setup)
+    assert config is None and len(report.problems) == 1, report.problems
+
+
+async def test_an_address_already_there_is_not_waited_for(setup, clock):
+    """Verify that an address already on an interface, even listed after a scoped one, means no wait and no word."""
+    config, _ = check(setup)
+    said = []
+    problem = await wait_for_address(config, FakeProbe(addresses=['fe80::1%eth0', '127.0.0.1']), say=said.append,
+                                     clock=clock.time)
+    assert problem is None and said == [], said
+
+
+def test_the_real_probe_when_sudo_or_bash_cannot_run(monkeypatch):
+    """Verify that the real probe answers no when `sudo` cannot run, and skips a bash that does not answer."""
+    def refuse(argv, **kwargs):
+        if argv[0] == 'sudo':
+            raise FileNotFoundError(2, 'No such file or directory', 'sudo')
+        raise subprocess.TimeoutExpired(argv, kwargs['timeout'])
+
+    monkeypatch.setattr('shell_gate.startup.subprocess.run', refuse)
+    probe = SystemProbe()
+    assert probe.sudo_works('shellgate-local') is False, 'no sudo means the rule does not work'
+    assert probe.local_bashes() == [], 'a bash that does not answer is not counted'
+
+
+def test_the_real_probe_runs_sudo_without_a_password(monkeypatch):
+    """Verify that the real probe asks `sudo -n -u <user> true`, and takes exit 0 as the rule working."""
+    seen = []
+
+    def run(argv, **_kwargs):
+        seen.append(argv)
+        return subprocess.CompletedProcess(argv, 0, b'', b'')
+
+    monkeypatch.setattr('shell_gate.startup.subprocess.run', run)
+    assert SystemProbe().sudo_works('shellgate-local') is True and seen == [['sudo', '-n', '-u', 'shellgate-local',
+                                                                             'true']], seen
+
+
+def test_the_real_probe_sees_a_taken_port():
+    """Verify that the real probe tells a port something already listens on."""
+    with socket.socket() as taken:
+        taken.bind(('127.0.0.1', 0))
+        taken.listen()
+        assert SystemProbe().port_free('127.0.0.1', taken.getsockname()[1]) is False, 'a taken port is not free'
+
+
+def test_an_address_missing_with_a_problem_outside_the_configuration_stops_at_once(setup):
+    """Verify that a missing address beside a problem the configuration itself does not have is named at once."""
+    setup.change(listen=listen(address='10.99.0.1', allow_from=['10.99.0.2']))
+    setup.paths.keys.chmod(0o755)
+    report = check(setup, probe=FakeProbe(addresses=['127.0.0.1']))[1]
+    assert not report.address_missing, 'nothing waits while another check fails'
+    assert report.problems[-1] == 'listen.address 10.99.0.1 is not on any interface of this machine; found: 127.0.0.1'
+
+
+async def test_an_interface_address_that_cannot_be_read_is_compared_as_text(setup, clock):
+    """Verify that an interface address the layer cannot read as one is compared as text, rather than failing."""
+    setup.change(listen=listen(address='10.99.0.1', allow_from=['10.99.0.2'], address_wait_min=1))
+    config, _ = check(setup)
+
+    async def sleep(seconds):
+        clock.advance(seconds)
+
+    found = await wait_for_address(config, FakeProbe(addresses=['not-an-address']), say=lambda line: None,
+                                   clock=clock.time, sleep=sleep)
+    assert found == 'listen.address 10.99.0.1 did not appear within 1 minute; found: not-an-address', found

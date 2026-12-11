@@ -64,8 +64,6 @@ def _fit(head: dict[str, Any], key: str, numbered: list[tuple[int, str]], tail: 
         chosen.append(item)
     if keep_last:
         chosen.reverse()
-    while chosen and size(build(chosen)) > ANSWER_LIMIT:
-        chosen = chosen[1:] if keep_last else chosen[:-1]
     return chosen, len(chosen) < len(numbered)
 
 

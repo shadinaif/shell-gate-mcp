@@ -6,8 +6,8 @@ import json
 import pytest
 
 from shell_gate.config import ConfigError, SelfTarget, SshTarget, parse_config
-from shell_gate.paths import InstancePaths
-from tests.helpers import USER, base_config
+from shell_gate.paths import InstancePaths, default_storage
+from tests.helpers import HOME, USER, base_config
 
 
 @pytest.fixture
@@ -414,3 +414,69 @@ def test_a_file_that_is_not_a_mapping_is_refused(paths, raw):
     with pytest.raises(ConfigError) as caught:
         parse_config(raw, paths)
     assert caught.value.problems and caught.value.problems[0].startswith('config.yaml'), caught.value.problems
+
+
+SLACK = {'bot_token': 'b', 'app_token': 'a', 'channel': 'C1'}
+
+
+@pytest.mark.parametrize(('changes', 'message'), [
+    ({'limits': [1]}, 'limits must be a mapping'),
+    ({'listen': None}, 'config.yaml needs listen'),
+    ({'targets': ['here']}, 'targets must be a mapping of names to targets'),
+    ({'targets': {'here': 'self'}}, 'targets.here must be a mapping'),
+    ({'jump_hosts': ['bastion']}, 'jump_hosts must be a mapping of names to jump hosts'),
+    ({'jump_hosts': {'Bad Name': {'host': '192.0.2.1', 'user': 'jump'}}}, "jump_hosts: 'Bad Name' "),
+    ({'target_groups': ['all']}, 'target_groups must be a mapping of names to lists of targets'),
+    ({'target_groups': {'all': ['here'], 'Bad Name': ['here']}}, "target_groups: 'Bad Name' "),
+    ({'approvals': {'channels': ['telegram']}}, 'approvals.channels must be a mapping'),
+    ({'approvals': {'channels': {'telegram': {'bot_token': 't', 'chat_id': '-100', 'allowed_users': [1]}}}},
+     'approvals.channels.telegram.chat_id must be a chat ID'),
+    ({'approvals': {'channels': {'telegram': {'bot_token': 't', 'chat_id': True, 'allowed_users': [1]}}}},
+     'approvals.channels.telegram.chat_id must be a chat ID'),
+    ({'approvals': {'channels': {'slack': dict(SLACK, allowed_users='U1')}}},
+     'approvals.channels.slack.allowed_users must be a list of user IDs'),
+    ({'approvals': {'channels': {'slack': dict(SLACK, allowed_users=['U1', 7])}}},
+     'approvals.channels.slack.allowed_users lists member IDs, such as U0123ABCD'),
+    ({'storage': {'dir': 'state'}}, 'storage.dir must be an absolute path or start with ~/'),
+])
+def test_sections_of_the_wrong_shape_are_refused(paths, tmp_path, changes, message):
+    """Verify that a section, or an entry in one, of the wrong shape is refused, naming what is wrong."""
+    found = problems(paths, base_config(tmp_path / 'state', **changes))
+    assert any(problem.startswith(message) for problem in found), found
+
+
+def test_allow_from_is_required(paths, tmp_path):
+    """Verify that `allow_from` has no default: the clients allowed are always named."""
+    raw = base_config(tmp_path / 'state')
+    del raw['listen']['allow_from']
+    assert 'listen needs allow_from' in problems(paths, raw), 'a missing allow_from must be refused'
+
+
+def test_a_missing_listen_section_is_named_once(paths, tmp_path):
+    """Verify that leaving `listen` out is one problem, rather than one for each of its fields."""
+    found = problems(paths, base_config(tmp_path / 'state', listen=None))
+    assert [problem for problem in found if 'listen' in problem] == ['config.yaml needs listen'], found
+
+
+def test_no_targets_and_no_groups_load_as_none(paths, tmp_path):
+    """Verify that a configuration with no targets or groups loads, with nothing any command may run on."""
+    raw = base_config(tmp_path / 'state', targets=None, target_groups=None, default_target=None, default_group=None)
+    config = parse(paths, raw)
+    assert (config.targets, config.target_groups) == ({}, {}), config
+    assert config.allowed_targets('sample.echo') == (), 'nothing is allowed with no targets'
+
+
+def test_tls_paths_may_start_with_home(paths, tmp_path):
+    """Verify that the certificate and key may sit under the home folder, written with `~/`."""
+    raw = with_value(base_config(tmp_path / 'state'), 'listen.tls', {'cert': '~/tls/c.pem', 'key': '~/tls/k.pem'})
+    tls = parse(paths, raw).listen.tls
+    assert (tls.cert, tls.key) == (HOME / 'tls' / 'c.pem', HOME / 'tls' / 'k.pem'), tls
+
+
+def test_the_default_file_keeps_its_storage_in_the_default_place(tmp_path, monkeypatch):
+    """Verify that the default configuration file may leave `storage.dir` out, keeping state in its default place."""
+    monkeypatch.setattr('shell_gate.paths.default_config', lambda: tmp_path / 'config.yaml')
+    default = InstancePaths.resolve(None)
+    assert default.is_default, 'the paths are those of the default file'
+    config = parse(default, base_config(tmp_path / 'state', storage={}))
+    assert config.storage.dir == default_storage(), config.storage.dir

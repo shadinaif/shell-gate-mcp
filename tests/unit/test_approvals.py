@@ -1,5 +1,5 @@
 """Tests for approval channels: how a request is shown, the hub that checks every answer, Telegram and Slack."""
-# pylint: disable=redefined-outer-name,use-implicit-booleaness-not-comparison
+# pylint: disable=redefined-outer-name,unused-argument,use-implicit-booleaness-not-comparison
 import asyncio
 import json
 
@@ -9,8 +9,8 @@ import pytest
 from shell_gate.approvals import Hub, render
 from shell_gate.config import SlackChannel, TelegramChannel
 from shell_gate.slack import Slack
-from shell_gate.telegram import Telegram, TelegramApi, whoami_alone
-from tests.helpers import events
+from shell_gate.telegram import Telegram, TelegramApi, read_token, whoami_alone
+from tests.helpers import events, eventually
 from tests.unit.rigs import GateRig
 
 
@@ -253,6 +253,60 @@ async def test_dropped_messages_are_counted_once_an_hour(rig):
     assert (line['channel'], line['count'], line['senders']) == ('telegram', 3, 2), line
     rig.hub.flush()
     assert len(events(rig.setup.storage, 'dropped')) == 1, 'a quiet hour writes nothing'
+
+
+async def test_an_expired_request_is_edited_to_say_why(rig):
+    """Verify that a request nobody answered in time has its messages edited to say it expired, and why."""
+    telegram = FakeAdapter()
+    rig.hub.apply({'telegram': telegram})
+    await waiting(rig)
+    rig.clock.advance(30 * 60 + 1)
+    await rig.gate.expire_due()
+    expected = '\n\nexpired: nobody approved or rejected it within 30 minutes'
+    assert telegram.edits[-1][1].endswith(expected), telegram.edits
+
+
+async def test_a_failed_edit_is_logged_and_the_decision_stands(rig):
+    """Verify that a message that cannot be edited is logged, and the decision it would have shown still holds."""
+    class Unreachable(FakeAdapter):
+        """A channel whose messages cannot be edited."""
+
+        async def edit(self, handle, text):
+            """Fail to edit."""
+            raise OSError('the service cannot be reached')
+
+    rig.hub.apply({'telegram': Unreachable()})
+    job_id = await waiting(rig)
+    await rig.gate.decide(job_id, False, who='shellgate', where='the gate machine')
+    failed = events(rig.setup.storage, 'delivery_failed')[-1]
+    assert (failed['job'], failed['channel']) == (job_id, 'telegram') and 'cannot be reached' in failed['error']
+    assert rig.store.get(job_id).state.status == 'rejected', 'the decision holds whatever the channel does'
+
+
+async def test_an_answer_from_a_channel_no_longer_configured_is_ignored(rig):
+    """Verify that an answer arriving from a channel a reload removed decides nothing and gets no reply."""
+    rig.hub.apply({'telegram': FakeAdapter()})
+    job_id = await waiting(rig)
+    rig.hub.apply({})
+    replies = []
+    await rig.hub.answer('telegram', user_id='7', user_name='alice', job_id=job_id, approve=True, reason=None,
+                         reply=replies.append)
+    assert rig.store.get(job_id).state.status == 'pending_approval' and replies == [], 'nothing was decided'
+
+
+async def test_an_answer_about_an_unknown_job_says_so(rig):
+    """Verify that an allowed user answering about a job that does not exist is told so."""
+    rig.hub.apply({'telegram': FakeAdapter()})
+    replies = []
+    await rig.hub.answer('telegram', user_id='7', user_name='alice', job_id='j-000000000bad', approve=True,
+                         reason=None, reply=replies.append)
+    assert replies == ['no such job j-000000000bad'], replies
+
+
+@pytest.mark.parametrize('text', ['/start', '/start AAAA BBBB', '/stop ABCDEFGH', 'hello there'])
+def test_only_start_with_one_code_is_a_pairing_message(rig, text):
+    """Verify that a message is taken as a pairing only when it is `/start` followed by exactly one code."""
+    assert rig.hub.pairing(text, user='7  alice', chat=None, user_id='7', chat_id=None) is False, text
 
 
 class FakeTelegram:
@@ -535,3 +589,93 @@ async def test_slack_tells_a_user_who_may_not_answer(rig, slack):
     await channel.handle(action('C0123ABCD', 'U999', 'approve', job_id))
     assert web.of('chat.postEphemeral')[-1]['text'] == 'you may not answer requests here', web.calls
     assert events(rig.setup.storage, 'answer_ignored')[-1]['user'] == 'U999', 'logged'
+
+
+async def test_telegram_polls_for_updates_until_stopped(rig, telegram, monkeypatch):
+    """Verify that the channel reads updates by long polling, from the offset after the last one, until stopped."""
+    channel, api = telegram
+    monkeypatch.setattr('shell_gate.telegram.RETRY_S', 0.01)
+    job_id = await waiting(rig)
+    rig.quick('approved')
+    api.updates = [dict(press(-100, 7, f'approve:{job_id}'), update_id=41)]
+    await channel.start()
+    await eventually(lambda: rig.store.get(job_id).state.status != 'pending_approval')
+    await channel.stop()
+    assert rig.store.get(job_id).state.status in ('running', 'succeeded'), 'the press read by polling decided'
+    offsets = [params['offset'] for params in api.of('getUpdates')]
+    assert offsets[0] == 0 and offsets[-1] == 42, offsets
+
+
+async def test_telegram_stopping_a_channel_that_never_started(telegram):
+    """Verify that stopping a channel that never polled, as a reload removing it before it started, does nothing."""
+    channel, api = telegram
+    await channel.stop()
+    assert channel.task is None and api.calls == [], api.calls
+
+
+async def test_telegram_unreachable_is_logged_once_and_polling_carries_on(rig, telegram, monkeypatch):
+    """Verify that a Bot API that cannot be reached is logged and shown once, and polling carries on when it is back."""
+    channel, api = telegram
+    monkeypatch.setattr('shell_gate.telegram.RETRY_S', 0.01)
+    real = api.call
+    failures = [OSError('network down'), OSError('network down')]
+
+    async def flaky(method, **params):
+        if method == 'getUpdates' and failures:
+            raise failures.pop()
+        return await real(method, **params)
+
+    api.call = flaky
+    await channel.start()
+    await eventually(lambda: not failures and api.of('getUpdates'))
+    await channel.stop()
+    assert [line['error'] for line in events(rig.setup.storage, 'channel_failed')] == ['network down'], 'logged once'
+    assert rig.console == ['the Telegram channel cannot be reached: network down'], rig.console
+    assert api.of('getUpdates'), 'polling carried on once the API was back'
+
+
+async def test_telegram_updates_that_are_neither_a_press_nor_a_message_are_ignored(rig, telegram):
+    """Verify that another kind of update, such as an edited message, changes nothing and gets no answer."""
+    channel, api = telegram
+    await channel.handle({'update_id': 3, 'edited_message': {'chat': {'id': -100}, 'text': 'changed'}})
+    assert api.calls == [], api.calls
+
+
+async def test_telegram_a_message_that_answers_no_request_is_ignored(rig, telegram):
+    """Verify that a message in the chat that is not a reply to a request decides nothing and gets no answer."""
+    channel, api = telegram
+    job_id = await waiting(rig)
+    posted = len(api.calls)
+    await channel.handle(message(-100, 7, 'looks fine to me', chat_type='group'))
+    await channel.handle(message(-100, 7, 'unrelated', chat_type='group', reply_to=1))
+    assert rig.store.get(job_id).state.status == 'pending_approval' and len(api.calls) == posted, api.calls
+
+
+@pytest.mark.parametrize(('raw', 'token'), [
+    (b'approvals:\n  channels:\n    telegram:\n      bot_token: "123:ABC"\n', '123:ABC'),
+    (b'approvals:\n  channels:\n    telegram:\n      chat_id: 1\n', None),
+    (b'approvals:\n  channels:\n    telegram:\n      bot_token: ""\n', None),
+    (b'approvals: [1, 2]\n', None),
+    (b'listen: [unclosed\n', None),
+])
+def test_the_bot_token_is_read_from_whatever_the_telegram_entry_holds(raw, token):
+    """Verify that `whoami` finds the bot token in a configuration that is otherwise incomplete, or says it has none."""
+    assert read_token(raw) == token, raw
+
+
+def test_slack_reaches_slack_through_its_own_client_by_default():
+    """Verify that a Slack channel built from the configuration alone uses Slack's own Web API client with its token."""
+    from slack_sdk.web.async_client import AsyncWebClient  # pylint: disable=import-outside-toplevel
+    channel = Slack(SlackChannel(bot_token='xoxb-1', app_token='xapp-1', channel='C0123ABCD',
+                                 allowed_users=('U0123ABCD',)))
+    assert isinstance(channel.web, AsyncWebClient) and channel.web.token == 'xoxb-1', channel.web
+
+
+async def test_slack_ignores_other_actions_and_other_interactions(rig, slack):
+    """Verify that a button that is neither Approve nor Reject, or another kind of interaction, changes nothing."""
+    channel, web = slack
+    job_id = await waiting(rig)
+    posted = len(web.calls)
+    await channel.handle(action('C0123ABCD', 'U0123ABCD', 'details', job_id))
+    await channel.handle({'type': 'shortcut', 'user': {'id': 'U0123ABCD'}, 'callback_id': 'x'})
+    assert rig.store.get(job_id).state.status == 'pending_approval' and len(web.calls) == posted, web.calls

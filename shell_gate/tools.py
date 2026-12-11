@@ -25,10 +25,8 @@ INSTRUCTIONS = (
 )
 
 
-def _int(description: str, minimum: int | None = None, maximum: int | None = None) -> dict[str, Any]:
-    schema: dict[str, Any] = {'type': 'integer', 'description': description}
-    if minimum is not None:
-        schema['minimum'] = minimum
+def _int(description: str, minimum: int, maximum: int | None = None) -> dict[str, Any]:
+    schema: dict[str, Any] = {'type': 'integer', 'description': description, 'minimum': minimum}
     if maximum is not None:
         schema['maximum'] = maximum
     return schema

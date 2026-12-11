@@ -18,8 +18,8 @@ pytestmark = pytest.mark.integration
 
 def in_a_terminal():
     """Make the new process's session lead a terminal of its own, as a person's terminal does for the server."""
-    os.setsid()
-    fcntl.ioctl(0, termios.TIOCSCTTY, 0)
+    os.setsid()  # pragma: no cover - runs in the new process before it starts, where coverage cannot see
+    fcntl.ioctl(0, termios.TIOCSCTTY, 0)  # pragma: no cover - runs in the new process before it starts
 
 
 def test_a_self_command_has_no_terminal_while_the_server_runs_in_one(tmp_path):
@@ -49,7 +49,7 @@ def user_systemd():
     try:
         done = subprocess.run(['systemctl', '--user', 'is-system-running'], capture_output=True, text=True,
                               check=False, timeout=10)
-    except (OSError, subprocess.TimeoutExpired):
+    except (OSError, subprocess.TimeoutExpired):  # pragma: no cover - only on a machine without systemctl
         return False
     return done.stdout.strip() in ('running', 'degraded')
 

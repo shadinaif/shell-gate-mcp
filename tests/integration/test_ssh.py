@@ -6,9 +6,9 @@ import subprocess
 import pytest
 
 from shell_gate import gate as gate_module
-from shell_gate.admin import jump_init, jump_test, reach_all, target_test
+from shell_gate.admin import jump_init, jump_test, reach_all, scan_host_key, target_add, target_test
 from shell_gate.config import parse_config
-from tests.helpers import USER, events
+from tests.helpers import USER, Call, events
 
 pytestmark = pytest.mark.integration
 
@@ -77,7 +77,7 @@ async def test_a_broader_jump_key_gives_a_warning(lab):
 @pytest.mark.parametrize('kind', ['ssh', 'self', 'other'])
 async def test_target_test_passes_on_a_real_target(lab, kind):
     """Verify that `target test` passes every step against a real target of each protocol."""
-    if kind == 'other' and lab.run_as is None:
+    if kind == 'other' and lab.run_as is None:  # pragma: no cover - only without the test user
         pytest.skip('no separate run_as user on this machine')
     said = []
     ok = await target_test(lab.setup.paths, lab.gate.config, kind, launcher=lab.launcher, say=said.append,
@@ -98,8 +98,7 @@ class SessionKiller:
         self.jobs_dir = jobs_dir
 
     async def __call__(self, argv, stdin, *, new_session):
-        words = argv[-1]
-        if ' status ' in f' {words} ':
+        if Call(list(argv), stdin, new_session).mode == 'status':
             for started in self.jobs_dir.glob('*/started'):
                 for line in started.read_text().splitlines():
                     pid = line.split()[1]
@@ -182,3 +181,15 @@ async def test_a_time_zone_change_never_makes_a_jobs_process_look_like_another(l
     finally:
         lab.sshd.restart(before)
     assert (cancelled['status'], cancelled['kill_confirmed']) == ('cancelled', True), cancelled
+
+
+async def test_target_add_scans_and_pins_the_real_host_key(lab):
+    """Verify that `target add` reads the key a real server offers, shows its fingerprint and pins it after a yes."""
+    assert await scan_host_key(lab.setup.paths, '127.0.0.1', lab.sshd.port, None) == [lab.sshd.known_hosts_line()]
+    lab.setup.paths.known_hosts.write_text('')
+    said = []
+    assert await target_add(lab.setup.paths, lab.gate.config, 'ssh', ask=lambda question: 'y', say=said.append,
+                            audit=lab.audit), said
+    assert lab.setup.paths.known_hosts.read_text() == lab.sshd.known_hosts_line() + '\n', 'the real key is pinned'
+    final = await lab.run('ssh', 'sample.echo', {'text': 'pinned'})
+    assert final['status'] == 'succeeded', final

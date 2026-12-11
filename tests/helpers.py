@@ -1,6 +1,7 @@
 """Shared helpers for the tests: an instance on disk, configuration builders, a fake runner and a fake clock."""
 # pylint: disable=redefined-outer-name
 import asyncio
+import itertools
 import json
 import os
 import pwd
@@ -104,11 +105,8 @@ class Setup:
     def install(self, *packs: str, local: bool = False) -> None:
         """Copy packs from the fixture repository into `commands/` and record them in `packs.lock`."""
         for name in packs:
-            target = self.paths.commands / name
-            if target.exists():
-                shutil.rmtree(target)
             source = PACK_REPO / name if (PACK_REPO / name).exists() else TOUGH_REPO / name
-            shutil.copytree(source, target)
+            shutil.copytree(source, self.paths.commands / name)
         self.lock(local=local)
 
     def lock(self, local: bool = False) -> None:
@@ -152,6 +150,15 @@ class FakeClock:
         """Move the fake time forward by `seconds` at once, and let other tasks run."""
         self.now += seconds
         await asyncio.sleep(0)
+
+
+async def eventually(check: Callable[[], Any], seconds: float = 10.0) -> None:
+    """Wait until `check` returns something true, failing the test after `seconds`."""
+    deadline = asyncio.get_running_loop().time() + seconds
+    while not check():
+        if asyncio.get_running_loop().time() > deadline:  # pragma: no cover - only when a test fails
+            raise AssertionError(f'never true within {seconds} s')
+        await asyncio.sleep(0.01)
 
 
 # The fake runner: it records what the layer would send, and answers with wrapper frames.
@@ -224,13 +231,8 @@ class Call:
     @property
     def env(self) -> dict[str, str]:
         """Return the variable assignments at the head of the command line."""
-        assignments: dict[str, str] = {}
-        for word in self.words:
-            if '=' not in word or word.startswith('/'):
-                break
-            name, value = word.split('=', 1)
-            assignments[name] = value
-        return assignments
+        heads = itertools.takewhile(lambda word: '=' in word and not word.startswith('/'), self.words)
+        return dict(word.split('=', 1) for word in heads)
 
 
 class FakeProc:
@@ -289,7 +291,6 @@ class FakeLauncher:
 
     calls: list[Call] = field(default_factory=list)
     scripts: dict[str, list[Callable[[], FakeProc]]] = field(default_factory=dict)
-    default: Callable[[], FakeProc] | None = None
 
     def on(self, mode: str, *makers: Callable[[], FakeProc]) -> None:
         """Answer the next channels of `mode`, one maker each, in order."""
@@ -305,8 +306,6 @@ class FakeLauncher:
         makers = self.scripts.get(call.mode, [])
         if makers:
             return makers.pop(0)()
-        if self.default is not None:
-            return self.default()
         return FakeProc(code=255, stderr=UNREACHABLE)
 
 

@@ -75,3 +75,9 @@ def test_a_copy_of_each_applied_configuration(tmp_path):
     assert second.name == 'config.yaml.20261202-134016.bak' and first.exists(), 'copies are never removed'
     clock.advance(60)
     assert backup_copy(config, b'listen: {}\n', clock=clock.time) not in (first, second), 'only the latest counts'
+
+
+def test_a_lone_tilde_is_the_home_folder(tmp_path):
+    """Verify that `~` alone is the home folder, the given one or the user's own."""
+    assert expand_home('~', home=tmp_path) == tmp_path, 'a given home folder is used'
+    assert expand_home('~') == HOME, 'with none given, the home folder comes from the system'

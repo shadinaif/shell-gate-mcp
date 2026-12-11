@@ -30,7 +30,7 @@ def run_as_ready() -> bool:
     """Return whether the separate `run_as` user exists, with a home folder, and `sudo -n -u` works for it."""
     try:
         home = Path(pwd.getpwnam(RUN_AS).pw_dir)
-    except KeyError:
+    except KeyError:  # pragma: no cover - only on a machine without the test user
         return False
     done = subprocess.run(['sudo', '-n', '-u', RUN_AS, 'true'], capture_output=True, check=False)
     return done.returncode == 0 and home.is_dir()
@@ -47,7 +47,7 @@ def sshd(tmp_path_factory):
 @pytest.fixture(scope='session')
 def run_as():
     """Return the separate `run_as` user, or skip when the machine has none set up for the tests."""
-    if not run_as_ready():
+    if not run_as_ready():  # pragma: no cover - only on a machine without the test user
         pytest.skip(f'no {RUN_AS} user with a passwordless sudo rule; run scripts/test-user.sh once to make it')
     return RUN_AS
 
@@ -60,7 +60,6 @@ class RecordingLauncher:
         self.opened = []
         self.unreachable_until = 0.0
         self.cut_script = False
-        self.after_start = None
 
     async def __call__(self, argv, stdin, *, new_session):
         call = Call(list(argv), stdin, new_session)
@@ -73,10 +72,6 @@ class RecordingLauncher:
             stdin = length + b'\n' + script[:len(script) // 2]
         proc = await self.inner(argv, stdin, new_session=new_session)
         self.opened.append((call, proc))
-        if call.mode == 'start' and self.after_start is not None:
-            hook = self.after_start
-            self.after_start = None
-            asyncio.get_running_loop().create_task(hook(proc))  # pylint: disable=not-callable
         return proc
 
     def of(self, mode):
@@ -101,7 +96,7 @@ class Lab:
             'self': {'protocol': 'self', 'description': 'This machine as this user.', 'run_as': USER,
                      'job_dir': str(self.jobs_dir['self'])},
         }
-        if run_as:
+        if run_as:  # pragma: no branch - the other user is missing only on a machine without it
             targets['other'] = {'protocol': 'self', 'description': 'This machine as another user.', 'run_as': run_as}
         config = base_config(root / 'instance' / 'state', targets=targets, target_groups={'all': sorted(targets)},
                              default_target='self')
@@ -150,7 +145,7 @@ class Lab:
             answer = await self.gate.wait_job('agent-vm', job_id=job_id, wait_s=1, tail=tail)
             if answer['status'] in FINAL:
                 return answer
-        raise AssertionError(f'{job_id} did not end within {seconds} s: {answer}')
+        raise AssertionError(f'{job_id} did not end within {seconds} s: {answer}')  # pragma: no cover - a failing test
 
     async def run(self, target, cmd, args=None, seconds=40):
         """Run a command to its end and return its final state."""
@@ -189,7 +184,7 @@ class Lab:
             if check():
                 return
             await asyncio.sleep(0.05)
-        raise AssertionError(f'{check} never became true within {seconds} s')
+        raise AssertionError(f'{check} never became true within {seconds} s')  # pragma: no cover - a failing test
 
 
 @pytest.fixture
@@ -198,14 +193,16 @@ async def lab(tmp_path, sshd):
     created = Lab(tmp_path, sshd, run_as=RUN_AS if run_as_ready() else None)
     yield created
     created.launcher.unreachable_until = 0.0
-    for job in created.gate.active():
+    for job in created.gate.active():  # pragma: no cover - only when a test leaves a job running
         await created.gate.cancel_from_gate(job.state.id, sudo_user=None)
     await created.runner.shutdown()
+    opened = [proc.wait() for _, proc in created.launcher.opened if proc is not None]
+    await asyncio.wait_for(asyncio.gather(*opened), 20)
 
 
 @pytest.fixture(params=['ssh', 'self', 'other'])
 def target(request, lab):
     """Run a test against every protocol's wrapper: SSH, `self` as this user, and `self` as another user."""
-    if request.param == 'other' and lab.run_as is None:
+    if request.param == 'other' and lab.run_as is None:  # pragma: no cover - only without the test user
         pytest.skip(f'no {RUN_AS} user with a passwordless sudo rule; run scripts/test-user.sh once to make it')
     return request.param

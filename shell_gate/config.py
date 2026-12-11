@@ -233,27 +233,6 @@ class Reader:
             return default
         return int(value)
 
-    def ranged(self, data: dict[str, Any], key: str, setting: str, default: int, top: int) -> int:
-        """Return a number setting that has a range of its own."""
-        if key not in data:
-            return default
-        value = data[key]
-        if not is_whole(value):
-            self.problems.append(f'{setting} must be a whole number of at least 1')
-            return default
-        if value > top:
-            self.problems.append(f'{setting} must be from 1 to {top}')
-            return default
-        return int(value)
-
-    def text(self, data: dict[str, Any], key: str, setting: str) -> str:
-        """Return a text setting."""
-        value = data.get(key)
-        if not isinstance(value, str) or not value:
-            self.problems.append(f'{setting} must be text')
-            return ''
-        return value
-
 
 def _path(base: Path, text: str) -> Path:
     if text.startswith('~'):

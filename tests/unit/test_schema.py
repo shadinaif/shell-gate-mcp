@@ -229,3 +229,41 @@ def test_size_limit_on_args():
     assert args_size_problem(big, 64) == 'args: 210 KB, at most 64 KB', args_size_problem(big, 64)
     assert args_size_problem({'text': 'x' * 1000}, 64) is None, 'small args pass'
     assert args_size_problem({'text': 'x' * (64 * 1024 - 20)}, 64) is None, 'args just under the limit pass'
+
+
+def test_a_pattern_applies_only_to_text():
+    """Verify that a value of another type the schema allows is not matched against its pattern."""
+    validator = ArgsValidator(obj({'v': {'type': ['string', 'integer'], 'pattern': '^[a-z]+$'}}))
+    assert validator.errors({'v': 5}) == [], 'a number is not matched against a pattern'
+    assert validator.errors({'v': 'A'}) == ["args.v: 'A' does not match ^[a-z]+$"], 'text still is'
+
+
+@pytest.mark.parametrize('value', ['not json', '[1, 2]', '"text"'])
+def test_a_string_where_an_object_belongs_is_named_plainly(value):
+    """Verify that a string that is not JSON for an object, where an object belongs, gets the plain type error."""
+    found = ArgsValidator(obj({'limits': obj({'cpu': {'type': 'integer'}})})).errors({'limits': value})
+    assert found == ['args.limits: must be an object'], found
+
+
+def test_the_same_problem_found_twice_is_listed_once():
+    """Verify that a problem two parts of a schema both find is one line in the answer."""
+    schema = obj({'v': {'allOf': [{'type': 'string', 'maxLength': 3}, {'type': 'string', 'maxLength': 3}]}})
+    assert ArgsValidator(schema).errors({'v': 'abcd'}) == ['args.v: must be at most 3 characters'], 'listed once'
+
+
+def test_a_kind_of_problem_with_no_line_of_its_own_keeps_the_library_message():
+    """Verify that a mismatch the layer has no wording for, such as `multipleOf`, is shown with the schema's message."""
+    found = ArgsValidator(obj({'v': {'type': 'integer', 'multipleOf': 5}})).errors({'v': 7})
+    assert found == ['args.v: 7 is not a multiple of 5'], found
+
+
+def test_a_schema_that_is_true_or_false_needs_no_closing():
+    """Verify that a sub-schema written as `true` or `false` passes the startup check, having no fields to close."""
+    schema = obj({'anything': True, 'nothing': {'type': 'array', 'items': False}})
+    assert schema_problems(schema, 'x.y') == [], schema_problems(schema, 'x.y')
+
+
+def test_objects_in_prefix_items_are_closed_too():
+    """Verify that an object schema in an array's `prefixItems` must be closed as well."""
+    schema = obj({'pair': {'type': 'array', 'prefixItems': [{'type': 'string'}, {'type': 'object', 'properties': {}}]}})
+    assert schema_problems(schema, 'x.y') == ['x.y: args.pair.prefixItems[1] sets no additionalProperties: false']

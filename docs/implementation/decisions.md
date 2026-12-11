@@ -106,6 +106,28 @@ The rules for this phase allowed changing a test only when the test itself was w
 
 - **Decision:** `setup.cfg` adds `known_first_party` and a skip of `tests/fixtures` for isort, an ignore of `tests/fixtures` for pylint, a `[mypy-re2.*]` section, pylint design limits that fit the configuration and the runner, and `duplicate-code` turned off, since the tests build certificates on their own rather than with the code they test. `types-jsonschema` is a quality dependency, so `jsonschema` is type-checked rather than ignored.
 
+### C9. A stop closes down cleanly
+
+- **Decision:** the server takes `TERM` and `INT` itself: it asks uvicorn to stop serving, then closes every channel, stops the approval channels, removes `control.sock`, writes `stopped` to the audit log and exits with 0.
+- **Why:** uvicorn raises a signal it caught again once it has stopped serving, with the default handler back in place, which ended the process before any of that ran. The coverage tests found it: the code after serving had never run.
+
+### C10. Code removed or marked when the coverage tests showed it could never run
+
+- **Decision:** a branch no input can reach is removed rather than tested through a fake: the second trim of an answer after its exact size estimate; a follow loop's check for an `ended` outcome on a job still open; a frame branch after every other kind is handled; a JSON value of a type JSON does not have; a path fallback for a certificate always inside the instance; two configuration readers nothing called; an optional `minimum` every tool field sets; and a check that a follow's channel is still its own, with one follow per job. One loop that always stops early is marked `pragma: no branch`, with its reason.
+- **Trade-off accepted:** in the tests, lines that run only when a test fails, a race is lost, or the machine lacks the test user, `systemctl` or a test helper's set-up, are marked `pragma: no cover` with their reason, as is a function that runs in a new process before it starts, where coverage cannot see.
+
+### T11. Tests corrected while adding the coverage tests
+
+- **The session-killing launcher in the SSH tests** looked for the word `status` in the command line, which holds the wrapper's whole text, so it fired before every channel; it now reads the call's mode.
+- **The validator time-limit test** checked at once that the validator's child was gone, while a killed child stays a zombie until its new parent reaps it; it now waits for each process to be gone or a zombie.
+- **The integration tests' teardown** now waits for every channel a test opened before its event loop closes, and closes the server's console file, a TLS connection and the test `sshd`'s stderr; on Python 3.12, channels still ending as the loop closed showed as warnings in later tests.
+- **Test helpers** lost what no test used: `FakeLauncher.default`, a hook after a start in the integration launcher, `Served.start(wait=False)` and replacing a pack already copied.
+
+### T10. Coverage counts the server processes the tests start
+
+- **Decision:** `[tool.coverage.run]` sets `sigterm = true` and `branch = true` beside `patch = ["subprocess"]`, so a server process a test stops with `TERM` saves its data, with branches, like the test process itself.
+- **Why:** without them, `serve.py` and most of `cli.py` showed as never run, though the integration tests run them in processes of their own.
+
 ## Proposed architecture updates
 
 - **A1. testing.md, "A real OpenSSH server in a container":** describe the integration tests' SSH target as a throwaway `sshd` the tests start as their own user on a spare port, on Linux as on macOS, as decision T2 records; and update decision 138 to match.

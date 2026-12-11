@@ -163,8 +163,6 @@ class Runner:  # pylint: disable=too-many-instance-attributes
         else:
             outcome = Outcome('broken')
         while not self._final(job):
-            if outcome.kind == 'ended':
-                return
             if outcome.kind in ('broken', 'unreachable'):
                 outcome = await self._reconnect(job)
                 continue
@@ -186,7 +184,7 @@ class Runner:  # pylint: disable=too-many-instance-attributes
             self.finish(job, 'failed', reason=frame.text)
         elif frame.kind == 'NOKEEPER':
             self.finish(job, 'failed', reason=NOT_STARTED)
-        elif frame.kind == 'MISSING':
+        else:
             self.finish(job, 'lost', reason=MOVED)
 
     async def _gone(self, job: Job, frame: Frame | None) -> None:
@@ -279,8 +277,7 @@ class Runner:  # pylint: disable=too-many-instance-attributes
                 elif frame.kind in ('GONE', 'NOKEEPER', 'MISSING', 'FAIL', 'NOBASH5'):
                     return Outcome('gone' if frame.kind == 'GONE' else 'frame', frame=frame, hello=hello)
         finally:
-            if follow.channel is proc:
-                follow.channel = None
+            follow.channel = None
         await proc.wait()
         words = describe_failure(await proc.stderr_text(), state.target_name)
         if self._final(job):

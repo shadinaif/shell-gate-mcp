@@ -107,3 +107,20 @@ def test_clean_up_removes_only_old_finished_jobs(tmp_path):
     remaining = sorted(job.state.id for job in store.load_all())
     assert remaining == ['j-000000000002', 'j-000000000003', 'j-000000000004'], remaining
     assert store.by_key('agent-vm', 'k-001') is None, "a removed job's key is free again"
+
+
+def test_adding_no_lines_changes_nothing(tmp_path):
+    """Verify that adding an empty batch of lines writes no file and keeps the count."""
+    job = JobStore(tmp_path / 'jobs').create(new_state(), request={})
+    job.append_lines([])
+    assert not (job.folder / 'output.jsonl').exists() and job.lines == 0, 'nothing is written for no lines'
+
+
+def test_a_folder_with_no_state_is_not_a_job(tmp_path):
+    """Verify that a folder or file in the job store with no `state.json`, such as one left half made, is skipped."""
+    store = JobStore(tmp_path / 'jobs')
+    store.create(new_state(), request={})
+    (tmp_path / 'jobs' / 'j-half-made').mkdir()
+    (tmp_path / 'jobs' / 'stray.txt').write_text('')
+    again = JobStore(tmp_path / 'jobs')
+    assert [job.state.id for job in again.load_all()] == ['j-000000000001'], 'only the real job is read'

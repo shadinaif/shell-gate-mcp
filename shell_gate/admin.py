@@ -194,13 +194,6 @@ def tls_init(cert_path: Path, key_path: Path, names: list[str],
     return list(names)
 
 
-def _relative(paths: InstancePaths, path: Path) -> str:
-    try:
-        return str(path.relative_to(paths.base))
-    except ValueError:
-        return str(path)
-
-
 def tls_command(paths: InstancePaths, config: Config, names: list[str], *, ask: Ask, say: Say,
                 audit: AuditLog) -> bool:
     """`shell-gate tls init`: make or renew the certificate, keeping its names unless new ones are given."""
@@ -226,8 +219,8 @@ def tls_command(paths: InstancePaths, config: Config, names: list[str], *, ask: 
     say(f'valid for {CERT_DAYS} days')
     say('Add these lines under listen in config.yaml:')
     say('  tls:')
-    say(f'    cert: {_relative(paths, paths.tls_cert)}')
-    say(f'    key: {_relative(paths, paths.tls_key)}')
+    say(f'    cert: {paths.tls_cert.relative_to(paths.base)}')
+    say(f'    key: {paths.tls_key.relative_to(paths.base)}')
     if renewing:
         say('Then run shell-gate reload to serve it; every client has to trust the new certificate.')
     audit.write('tls_init', names=chosen, fingerprint=digest, sudo_user=sudo_user())
@@ -383,8 +376,7 @@ async def jump_test(paths: InstancePaths, config: Config, name: str, *, launcher
     argv = ssh_base(paths.jump_key(name), paths.known_hosts)
     argv += ['-p', str(jump.port), f'{jump.user}@{jump.host}', 'true']
     proc = await launcher(argv, b'', new_session=False)
-    async for _ in read_frames(proc.stdout):
-        pass
+    await proc.stdout.read()
     code = await proc.wait()
     stderr = await proc.stderr_text()
     if code == 255:

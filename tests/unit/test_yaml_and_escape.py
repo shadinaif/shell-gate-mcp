@@ -61,3 +61,14 @@ def test_invisible_and_control_characters_are_escaped(text, shown):
 def test_ordinary_text_is_shown_as_it_is(text):
     """Verify that ordinary text, letters that are not ASCII included, is shown as it is."""
     assert escape(text) == text, f'{text!r} must not change'
+
+
+def test_bytes_that_are_not_utf_8_are_refused():
+    """Verify that a file whose bytes are not UTF-8 raises the loader's own error, naming the problem."""
+    with pytest.raises(YamlError, match='not UTF-8'):
+        loads(b'a: \xff\n')
+
+
+def test_a_hidden_character_beyond_the_basic_plane_takes_the_long_escape():
+    """Verify that an invisible character above U+FFFF, such as a tag character, shows as an eight-digit escape."""
+    assert escape('tag\U000e0041') == 'tag\\U000e0041', 'a tag character must show as \\U and eight digits'

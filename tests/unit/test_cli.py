@@ -204,3 +204,244 @@ def test_without_config_the_default_instance_is_used(monkeypatch, server):
     monkeypatch.setattr(cli, 'run_command', lambda paths, args: seen.append(paths) or 0)
     cli.main(['pending'])
     assert seen and seen[0].is_default, seen
+
+
+def test_a_question_with_no_one_to_answer_is_no(monkeypatch):
+    """Verify that a question asked with standard input closed, as from a script, gets an empty answer: no."""
+    def closed(question):
+        raise EOFError
+
+    monkeypatch.setattr('builtins.input', closed)
+    assert cli.ask('Replace them? [y/N] ') == '', 'a closed input answers nothing'
+
+
+def test_a_configuration_that_cannot_be_read_or_parsed_is_named(setup, capsys, server):
+    """Verify that a command needing the configuration says when it is missing, or lists every problem in it."""
+    setup.change(default_target='nowhere')
+    assert run(setup, 'pending') == 1
+    assert "default_target names unknown target 'nowhere'" in capsys.readouterr().err
+    setup.paths.config.unlink()
+    assert run(setup, 'pending') == 1
+    assert f'the configuration file {setup.paths.config} cannot be read: ' in capsys.readouterr().err
+
+
+def test_pending_shows_arguments_that_are_not_an_object(setup, server, capsys):
+    """Verify that `pending` shows arguments that are not an object as compact JSON, escaped."""
+    server.answers['pending'] = {'jobs': [{'job': 'j-1', 'token': 'agent-vm', 'cmd': 'sample.echo', 'target': 'here',
+                                           'args': ['a\u202e'], 'waited_s': 5}]}
+    assert run(setup, 'pending') == 0
+    assert capsys.readouterr().out.rstrip().endswith('["a\\u202e"]'), 'shown whole and escaped'
+
+
+def test_the_source_address_is_the_one_this_machine_uses():
+    """Verify that the `from=` address is the one this machine uses toward the host, or a placeholder for none."""
+    source_address = cli._source_address  # pylint: disable=protected-access
+    assert source_address('127.0.0.1') == '127.0.0.1', 'loopback is reached from loopback'
+    assert source_address('no.such.host.invalid') == '<the address the machine sees>', 'a name that resolves to nothing'
+
+
+def test_reload_shows_the_servers_warnings(setup, capsys, server):
+    """Verify that `reload` prints each warning the running server gives about the new configuration."""
+    server.answers['reload'] = {'ok': True, 'warnings': ['the TLS certificate is 45 days old']}
+    assert run(setup, 'reload') == 0
+    assert 'warning: the TLS certificate is 45 days old' in capsys.readouterr().out
+
+
+class Recorder:
+    """Stand-ins for the set-up functions, recording each call and answering as told."""
+
+    def __init__(self, result=True, error=None):
+        self.calls = []
+        self.result = result
+        self.error = error
+
+    def sync(self, name):
+        """Return a function recording a call to `name`."""
+        def call(*args, **kwargs):
+            self.calls.append((name, args[2], kwargs.get('from_address')))
+            if self.error:
+                raise self.error
+            return self.result
+        return call
+
+    def coroutine(self, name):
+        """Return a coroutine function recording a call to `name`."""
+        async def call(*args, **kwargs):
+            return self.sync(name)(*args, **kwargs)
+        return call
+
+
+@pytest.fixture
+def admin_calls(monkeypatch):
+    """Replace every set-up function with a recorder, and return it."""
+    from shell_gate import admin  # pylint: disable=import-outside-toplevel
+    recorder = Recorder()
+    for name in ('target_init', 'jump_init'):
+        monkeypatch.setattr(admin, name, recorder.sync(name))
+    for name in ('target_add', 'target_test', 'rotate_key', 'jump_add', 'jump_test', 'jump_rotate_key'):
+        monkeypatch.setattr(admin, name, recorder.coroutine(name))
+    return recorder
+
+
+@pytest.mark.parametrize(('argv', 'call'), [
+    (['target', 'init', 'here', '--from', '10.0.0.9'], ('target_init', 'here', '10.0.0.9')),
+    (['target', 'add', 'here'], ('target_add', 'here', None)),
+    (['target', 'test', 'here'], ('target_test', 'here', None)),
+    (['target', 'rotate-key', 'here', '--from', '10.0.0.9'], ('rotate_key', 'here', '10.0.0.9')),
+    (['jump', 'init', 'bastion', '--from', '10.0.0.9'], ('jump_init', 'bastion', '10.0.0.9')),
+    (['jump', 'add', 'bastion'], ('jump_add', 'bastion', None)),
+    (['jump', 'test', 'bastion'], ('jump_test', 'bastion', None)),
+    (['jump', 'rotate-key', 'bastion', '--from', '10.0.0.9'], ('jump_rotate_key', 'bastion', '10.0.0.9')),
+])
+def test_target_and_jump_commands_run_their_step(setup, server, admin_calls, argv, call):
+    """Verify that each `target` and `jump` command runs its own step, with the address given by `--from`."""
+    assert run(setup, *argv) == 0
+    assert admin_calls.calls == [call], admin_calls.calls
+    admin_calls.result = False
+    expected = 0 if argv[1] == 'init' else 1
+    assert run(setup, *argv) == expected, 'a step that fails exits non-zero'
+
+
+def test_without_from_the_address_this_machine_uses_is_named(setup, server, admin_calls, monkeypatch):
+    """Verify that `init` without `--from` names the address this machine uses toward the target or jump host."""
+    ssh = {'protocol': 'ssh', 'description': 'x', 'host': '192.0.2.7', 'user': 'shellgate'}
+    setup.change(targets={'here': setup.config['targets']['here'], 'box': ssh}, target_groups={'all': ['here', 'box']},
+                 jump_hosts={'bastion': {'host': '192.0.2.8', 'user': 'shellgate'}})
+    seen = []
+    monkeypatch.setattr(cli, '_source_address', lambda host: seen.append(host) or '10.1.1.1')
+    run(setup, 'target', 'init', 'box')
+    run(setup, 'jump', 'init', 'bastion')
+    run(setup, 'target', 'init', 'here')
+    run(setup, 'jump', 'init', 'nowhere')
+    assert seen == ['192.0.2.7', '192.0.2.8', '127.0.0.1', '127.0.0.1'], seen
+    assert [call[2] for call in admin_calls.calls] == ['10.1.1.1'] * 4, admin_calls.calls
+
+
+def test_a_refused_set_up_step_says_why(setup, server, admin_calls, capsys):
+    """Verify that a set-up step that refuses, such as for an unknown target, exits non-zero with its reason."""
+    admin_calls.error = RuntimeError('nowhere is not a target of this instance')
+    assert run(setup, 'target', 'add', 'nowhere') == 1
+    assert 'nowhere is not a target of this instance' in capsys.readouterr().err
+
+
+@pytest.fixture
+def pack_calls(monkeypatch):
+    """Replace the pack commands with recorders, and return the calls made."""
+    from shell_gate import packadmin  # pylint: disable=import-outside-toplevel
+    calls = []
+    monkeypatch.setattr(packadmin, 'install', lambda paths, config, source, **kwargs: calls.append(('install', source)))
+    monkeypatch.setattr(packadmin, 'update', lambda paths, config, name, ref, **kwargs: calls.append(
+        ('update', name, ref)) or True)
+    monkeypatch.setattr(packadmin, 'remove',
+                        lambda paths, config, name, **kwargs: calls.append(('remove', name)) or True)
+    return calls
+
+
+def test_pack_commands_run_their_step(setup, server, pack_calls, capsys):
+    """Verify that `pack install`, `update`, `list` and `remove` each run their step, and exit by its result."""
+    assert run(setup, 'pack', 'install', './packs#lxd') == 1, 'an install not confirmed exits non-zero'
+    assert run(setup, 'pack', 'update', 'sample', '--ref', 'v0.2.0') == 0
+    assert run(setup, 'pack', 'remove', 'other') == 0
+    assert pack_calls == [('install', './packs#lxd'), ('update', 'sample', 'v0.2.0'), ('remove', 'other')], pack_calls
+    capsys.readouterr()
+    assert run(setup, 'pack', 'list') == 0
+    assert 'sample  0.1.0  https://example.test/packs#sample  v0.1.0  matches packs.lock' in capsys.readouterr().out
+
+
+def test_a_refused_pack_command_says_why(setup, server, capsys):
+    """Verify that a pack command that refuses exits non-zero with its reason."""
+    assert run(setup, 'pack', 'remove', 'lxd') == 1
+    assert 'lxd is not installed' in capsys.readouterr().err
+
+
+TELEGRAM = {'channels': {'telegram': {'bot_token': '123:ABC', 'chat_id': -100, 'allowed_users': [7]}}}
+
+
+def test_whoami_through_the_running_server(setup, server, capsys):
+    """Verify that `whoami` pairs through the running server's channel when there is one, printing who sent the code."""
+    setup.change(approvals=TELEGRAM)
+    server.answers['whoami_start'] = {'code': 'ABCD-EFGH', 'links': ['https://t.me/gate_bot?start=ABCDEFGH']}
+    server.answers['whoami_wait'] = {'user': '7  Alice (@alice)', 'chat': '-100  Ops'}
+    assert run(setup, 'channel', 'whoami', 'telegram') == 0
+    expected = ['code: ABCD-EFGH', 'https://t.me/gate_bot?start=ABCDEFGH', '7  Alice (@alice)', '-100  Ops']
+    assert capsys.readouterr().out.split('\n')[:4] == expected, 'the code, its links, then who sent it'
+    waits = [request for _, request in server.requests if request['op'] == 'whoami_wait']
+    assert waits and waits[0]['code'] == 'ABCD-EFGH', server.requests
+
+
+def test_whoami_through_the_running_server_from_a_private_chat(setup, server, capsys):
+    """Verify that a code sent from a private chat prints only the sender."""
+    setup.change(approvals=TELEGRAM)
+    server.answers['whoami_start'] = {'code': 'ABCD-EFGH', 'links': []}
+    server.answers['whoami_wait'] = {'user': '7  Alice (@alice)', 'chat': None}
+    assert run(setup, 'channel', 'whoami', 'telegram') == 0
+    assert capsys.readouterr().out == 'code: ABCD-EFGH\n7  Alice (@alice)\n'
+
+
+@pytest.fixture
+def alone(monkeypatch):
+    """Replace the Bot API and the pairing run without a server, and return what each call got and should give."""
+    from shell_gate import telegram  # pylint: disable=import-outside-toplevel
+    found = {'user': '7  Alice', 'chat': None, 'user_id': '7', 'chat_id': '7'}
+    state = {'tokens': [], 'found': found, 'expired': False}
+
+    async def whoami_alone(api, say):
+        if state['expired']:
+            raise TimeoutError('the code expired after 5 minutes; run whoami again')
+        return state['found']
+
+    monkeypatch.setattr(telegram, 'TelegramApi', state['tokens'].append)
+    monkeypatch.setattr(telegram, 'whoami_alone', whoami_alone)
+    return state
+
+
+def test_whoami_with_no_server_reads_the_bot_itself(setup, server, alone, capsys):
+    """Verify that with no server running, `whoami` reads the bot itself with the configured token, and logs it."""
+    setup.change(approvals=TELEGRAM)
+    server.running = False
+    alone['found'] = {'user': '7  Alice', 'chat': '-100  Ops', 'user_id': '7', 'chat_id': '-100'}
+    assert run(setup, 'channel', 'whoami', 'telegram') == 0
+    assert capsys.readouterr().out == '7  Alice\n-100  Ops\n'
+    assert alone['tokens'] == ['123:ABC'], alone['tokens']
+    assert events(setup.storage, 'whoami')[-1]['chat_id'] == '-100', 'the run is logged'
+
+
+def test_whoami_while_the_configuration_is_still_incomplete(setup, server, alone, capsys):
+    """Verify that `whoami` works from the bot token alone while the rest of the Telegram entry is still missing."""
+    setup.change(approvals={'channels': {'telegram': {'bot_token': '123:ABC'}}})
+    assert run(setup, 'channel', 'whoami', 'telegram') == 0
+    assert capsys.readouterr().out == '7  Alice\n', 'the sender is printed'
+    assert not events(setup.storage, 'whoami'), 'nothing is logged without a configuration that loads'
+
+
+def test_whoami_with_a_server_that_has_no_telegram_channel(setup, server, alone, capsys):
+    """Verify that when the running server answers without a code, `whoami` reads the bot itself."""
+    setup.change(approvals=TELEGRAM)
+    server.answers['whoami_start'] = {'error': 'no telegram channel'}
+    assert run(setup, 'channel', 'whoami', 'telegram') == 0
+    assert alone['tokens'] == ['123:ABC'], 'the bot is read directly'
+
+
+def test_whoami_without_a_token_or_in_time_says_why(setup, server, alone, capsys):
+    """Verify that `whoami` with no bot token configured, or whose code expires, exits non-zero saying why."""
+    assert run(setup, 'channel', 'whoami', 'telegram') == 1
+    assert 'the configuration has no approvals.channels.telegram.bot_token to read' in capsys.readouterr().err
+    setup.change(approvals=TELEGRAM)
+    server.running = False
+    alone['expired'] = True
+    assert run(setup, 'channel', 'whoami', 'telegram') == 1
+    assert 'the code expired after 5 minutes' in capsys.readouterr().err
+
+
+def test_log_follow_runs_until_interrupted(setup, server, capsys, monkeypatch):
+    """Verify that `log --follow` prints what is there, then follows until Control-C, and exits 0."""
+    from shell_gate import logview  # pylint: disable=import-outside-toplevel
+    followed = []
+
+    async def follow(storage, say, stop):
+        followed.append(storage)
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(logview, 'follow', follow)
+    assert run(setup, 'log', '--follow') == 0
+    assert followed == [setup.storage], followed

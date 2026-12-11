@@ -418,3 +418,180 @@ async def test_a_job_on_an_ssh_target_records_its_key_options(rig):
     rig.launcher.on('start', proc(started(), exit_frame()))
     await rig.run(rig.job(target='box'))
     assert str(rig.setup.paths.target_key('box')) in rig.launcher.of('start')[0].argv, 'the key path is given to ssh'
+
+
+async def test_a_job_found_stopping_at_startup_is_stopped_again(rig):
+    """Verify that a job whose stop was recorded before a restart is stopped again when it is followed on."""
+    job = rig.job(started=rig.clock.now, keeper=[4100, '9004100'], stopping='cancelled by the agent')
+    rig.launcher.on('read', proc(started(), hang=True))
+    rig.launcher.on('stop', proc(exit_frame(how='stopped', code=None, signal='TERM'), frame('STOP', 'keeper', '1')))
+    rig.runner.resume(job)
+    await rig.ended(job)
+    assert (job.state.status, job.state.reason) == ('cancelled', 'cancelled by the agent'), job.state
+    assert len(rig.launcher.of('stop')) == 1, 'the stop is sent again'
+
+
+async def test_a_fault_in_the_layer_while_following_fails_the_job_saying_so(rig):
+    """Verify that an unexpected error while following a job ends it `failed`, naming the error, never stuck."""
+    def broken():
+        raise RuntimeError('the fake runner broke')
+
+    rig.launcher.on('start', broken)
+    state = await rig.run(rig.job())
+    assert (state.status, state.reason) == ('failed', 'the layer could not follow the job: the fake runner broke')
+
+
+async def test_a_channel_the_system_cannot_open_fails_the_job(rig):
+    """Verify that a first channel the system refuses to start, such as with no file handles left, fails the job."""
+    def refused():
+        raise OSError(24, 'Too many open files')
+
+    rig.launcher.on('start', refused)
+    state = await rig.run(rig.job())
+    assert state.status == 'failed', state
+    assert state.reason == 'the channel could not be opened: [Errno 24] Too many open files', state.reason
+
+
+async def test_a_keeper_reported_gone_after_the_deadline_is_stopped_at_once(rig):
+    """Verify that a keeper reported gone past the deadline gets its group stopped with no wait, saying if it failed."""
+    rig.launcher.on('start', proc(started(), frame('GONE', '1', '1', 'same')))
+    rig.launcher.on('stop', proc(frame('STOP', 'group', '0')))
+    job = rig.job(timeout_s=60, started=rig.clock.now - 100)
+    start = rig.clock.now
+    state = await rig.run(job)
+    assert rig.clock.now == start, 'nothing waits once the deadline has passed'
+    assert (state.status, state.kill_confirmed) == ('timed_out', False), state
+    assert state.reason == ("reached its timeout_s of 60 seconds; the command may still be running: the command's "
+                            'group did not end'), state.reason
+
+
+async def test_a_cancel_during_the_deadline_stop_decides_the_ending(rig):
+    """Verify that a cancel finishing while the deadline's stopper still runs decides the ending, and stays."""
+    rig.launcher.on('start', proc(started(), frame('GONE', '1', '1', 'same')))
+    rig.launcher.on('stop', proc(0.2, frame('STOP', 'group', '1')),
+                    proc(exit_frame(how='stopped', code=None, signal='TERM'), frame('STOP', 'keeper', '1')))
+    job = rig.job(timeout_s=60, started=rig.clock.now - 100)
+    rig.runner.start(job, rig.command())
+    await asyncio.sleep(0.05)
+    await rig.runner.stop(job, 'cancelled by the agent')
+    await asyncio.sleep(0.3)
+    assert (job.state.status, job.state.reason) == ('cancelled', 'cancelled by the agent'), job.state
+    assert len(rig.launcher.of('stop')) == 2, 'both stoppers ran'
+
+
+async def test_a_job_that_ends_while_the_layer_waits_to_reconnect_is_left_ended(rig):
+    """Verify that a job ended by a stop during the wait between tries is not reconnected to."""
+    stopped = asyncio.Event()
+
+    async def wait_for_the_stop(_seconds):
+        await stopped.wait()
+
+    rig.runner.sleep = wait_for_the_stop
+    rig.launcher.on('start', proc(started(), code=255))
+    rig.launcher.on('read', proc(code=255, stderr=UNREACHABLE))
+    rig.launcher.on('stop', proc(exit_frame(how='stopped', code=None, signal='TERM'), frame('STOP', 'keeper', '1')))
+    job = rig.job(timeout_s=600)
+    rig.runner.start(job, rig.command())
+    await asyncio.sleep(0.05)
+    await rig.runner.stop(job, 'cancelled by the agent')
+    stopped.set()
+    await asyncio.sleep(0.05)
+    assert job.state.status == 'cancelled', job.state
+    assert len(rig.launcher.of('read')) == 1, 'no reader is opened once the job has ended'
+
+
+async def test_a_reader_that_breaks_again_is_followed_by_another(rig):
+    """Verify that a reader breaking after it reached the target is replaced by another 30 seconds later."""
+    rig.launcher.on('start', proc(started(), code=255))
+    rig.launcher.on('read', proc(frame('HELLO'), data(out('one')), code=255),
+                    proc(frame('HELLO'), data(out('two')), exit_frame()))
+    job = rig.job(timeout_s=600)
+    start = rig.clock.now
+    state = await rig.run(job)
+    assert state.status == 'succeeded' and rig.clock.now - start == 30, 'the next reader comes after the usual wait'
+    assert job.read_lines(1, 5) == [('o', 'one'), ('o', 'two')], job.read_lines(1, 5)
+
+
+async def test_frames_after_the_job_ended_are_not_read(rig):
+    """Verify that a channel opening as its job ends, such as on a cancel at that moment, adds nothing to the job."""
+    job = rig.job()
+
+    def opened_as_the_job_ends():
+        rig.runner.finish(job, 'cancelled', reason='cancelled on the gate machine')
+        return proc(started(), data(out('too late')), exit_frame())()
+
+    rig.launcher.on('start', opened_as_the_job_ends)
+    state = await rig.run(job)
+    assert (state.status, state.reason) == ('cancelled', 'cancelled on the gate machine'), state
+    assert job.lines == 0 and state.keeper is None, 'nothing from the channel was taken'
+
+
+async def test_frames_the_layer_does_not_know_are_skipped(rig):
+    """Verify that a frame of a kind the reader does not act on, such as `BUSY`, is skipped and the job carries on."""
+    rig.launcher.on('start', proc(started(), frame('BUSY'), data(out('fine')), exit_frame()))
+    job = rig.job()
+    state = await rig.run(job)
+    assert state.status == 'succeeded' and job.read_lines(1, 5) == [('o', 'fine')], state
+
+
+async def test_a_job_ends_once(rig):
+    """Verify that a job already ended keeps its first ending, and is logged once."""
+    rig.launcher.on('start', proc(started(), exit_frame()))
+    job = rig.job()
+    await rig.run(job)
+    rig.runner.finish(job, 'failed', reason='a late report')
+    assert job.state.status == 'succeeded', job.state
+    assert len([line for line in events(rig.setup.storage, 'ended') if line['job'] == job.state.id]) == 1
+
+
+async def test_a_stop_on_a_target_since_removed_cannot_be_confirmed(rig):
+    """Verify that a cancel of a job whose target a reload removed ends it `cancelled`, saying it may still run."""
+    rig.launcher.on('start', proc(started(), hang=True))
+    job = rig.job()
+    rig.runner.start(job, rig.command())
+    await asyncio.sleep(0.05)
+    rig.reload(targets={'other': {'protocol': 'self', 'description': 'x', 'run_as': USER}},
+               target_groups={'all': ['other']}, default_target='other')
+    await rig.runner.stop(job, 'cancelled by the agent')
+    assert (job.state.status, job.state.kill_confirmed) == ('cancelled', False), job.state
+    assert job.state.reason == ('cancelled by the agent; the command may still be running: its target was '
+                                'removed'), job.state.reason
+    assert rig.launcher.of('stop') == [], 'no stopper is sent to a target no longer configured'
+
+
+async def test_a_stop_whose_channel_cannot_open_cannot_be_confirmed(rig):
+    """Verify that a stopper the system cannot start ends the job `cancelled` unconfirmed, with the system's reason."""
+    def refused():
+        raise OSError(24, 'Too many open files')
+
+    rig.launcher.on('start', proc(started(), hang=True))
+    rig.launcher.on('stop', refused)
+    job = rig.job()
+    rig.runner.start(job, rig.command())
+    await asyncio.sleep(0.05)
+    await rig.runner.stop(job, 'cancelled by the agent')
+    assert (job.state.status, job.state.kill_confirmed) == ('cancelled', False), job.state
+    assert job.state.reason.endswith('the second channel could not be opened: [Errno 24] Too many open files')
+
+
+async def test_stopping_a_job_that_is_not_running_does_nothing(rig):
+    """Verify that a stop of a job that already ended sends no stopper and keeps its ending."""
+    rig.launcher.on('start', proc(started(), exit_frame()))
+    job = rig.job()
+    await rig.run(job)
+    await rig.runner.stop(job, 'cancelled by the agent')
+    assert job.state.status == 'succeeded' and job.state.stopping is None, job.state
+    assert rig.launcher.of('stop') == [], 'no stopper is sent'
+
+
+async def test_a_fault_after_the_job_ended_leaves_its_ending(rig):
+    """Verify that an unexpected error while following a job that has already ended keeps the ending it had."""
+    job = rig.job()
+
+    def ends_then_breaks():
+        rig.runner.finish(job, 'cancelled', reason='cancelled on the gate machine')
+        raise RuntimeError('the fake runner broke')
+
+    rig.launcher.on('start', ends_then_breaks)
+    state = await rig.run(job)
+    assert (state.status, state.reason) == ('cancelled', 'cancelled on the gate machine'), state

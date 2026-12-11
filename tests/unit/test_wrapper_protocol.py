@@ -93,13 +93,12 @@ def test_the_finder_tries_the_fixed_list_in_order():
     assert positions == sorted(positions), 'the finder must try the list in order'
 
 
-async def frames_of(*chunks, eof=True):
-    """Feed chunks to a stream and return every frame read from it."""
+async def frames_of(*chunks):
+    """Feed chunks to a stream, end it, and return every frame read from it."""
     reader = asyncio.StreamReader()
     for chunk in chunks:
         reader.feed_data(chunk)
-    if eof:
-        reader.feed_eof()
+    reader.feed_eof()
     return [frame async for frame in read_frames(reader)]
 
 
@@ -129,6 +128,24 @@ async def test_other_lines_are_ignored():
     """Verify that lines a login prints before the wrapper starts are not frames."""
     found = await frames_of(b'Welcome to the host\n', b'SG1 HELLO\n', b'stray text\n')
     assert [frame.kind for frame in found] == ['HELLO'], found
+
+
+async def test_an_empty_frame_line_is_skipped():
+    """Verify that a line holding only the frame mark, with no kind, is skipped and the frames after it still read."""
+    found = await frames_of(b'SG1 \n', b'SG1 HELLO\n')
+    assert [frame.kind for frame in found] == ['HELLO'], found
+
+
+async def test_a_data_frame_cut_before_any_byte_gives_no_frame():
+    """Verify that a channel breaking right after a data frame's header delivers no empty data frame."""
+    found = await frames_of(b'SG1 HELLO\n', b'SG1 D 10\n')
+    assert [frame.kind for frame in found] == ['HELLO'], found
+
+
+def test_a_record_that_is_not_tagged_output_is_skipped():
+    """Verify that a record with no stream tag, such as a stray empty line, is skipped and the next one kept."""
+    lines = OutputAssembler().feed(b'\nx. stray\no. kept\n')
+    assert lines == [('o', 'kept')], lines
 
 
 def test_output_records_become_lines_with_their_stream():

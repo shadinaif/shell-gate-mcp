@@ -53,17 +53,16 @@ class Served:
         return subprocess.run([sys.executable, '-m', 'shell_gate', '--config', str(self.setup.paths.config), *argv],
                               capture_output=True, text=True, input=stdin, env=environ, check=False, timeout=120)
 
-    def start(self, wait=True):
+    def start(self):
         """Start the server, and wait until it listens or exits."""
         if self.token is None:
             done = self.cli('token', 'create', 'agent-vm')
             self.token = next(word for word in done.stdout.split() if len(word) >= 43)
         before = len(events(self.setup.storage, 'serving'))
-        self.process = subprocess.Popen(
-            [sys.executable, '-m', 'shell_gate', '--config', str(self.setup.paths.config), 'serve'],
-            stdout=self.console.open('a'), stderr=subprocess.STDOUT)
-        if not wait:
-            return self
+        with self.console.open('a') as console:
+            self.process = subprocess.Popen(
+                [sys.executable, '-m', 'shell_gate', '--config', str(self.setup.paths.config), 'serve'],
+                stdout=console, stderr=subprocess.STDOUT)
         deadline = time.monotonic() + 30
         while time.monotonic() < deadline:
             if self.process.poll() is not None:
@@ -71,7 +70,7 @@ class Served:
             if len(events(self.setup.storage, 'serving')) > before:
                 return self
             time.sleep(0.05)
-        raise AssertionError(f'the server did not start: {self.console.read_text()}')
+        raise AssertionError(f'the server did not start: {self.console.read_text()}')  # pragma: no cover - a test fails
 
     def stop(self):
         """Stop the server as a service manager does."""
@@ -297,7 +296,8 @@ def test_reload_refuses_a_renewed_certificate_that_fails_a_check(tmp_path):
     """Verify that a renewed certificate that no longer names the listen address is refused by `reload`."""
     server = tls_served(tmp_path).start()
     try:
-        served_before = handshake(server.port, server.setup.paths.tls_cert).getpeercert(binary_form=True)
+        with handshake(server.port, server.setup.paths.tls_cert) as connection:
+            served_before = connection.getpeercert(binary_form=True)
         backup = server.setup.paths.tls_cert.read_bytes(), server.setup.paths.tls_key.read_bytes()
         make_cert(server.setup.paths.tls_cert, server.setup.paths.tls_key, ['gate.test'])
         done = server.cli('reload')
@@ -418,6 +418,17 @@ def test_commands_say_when_no_server_runs(served):
     served.stop()
     done = served.cli('pending')
     assert done.returncode == 1 and 'the server is not running' in done.stderr, done
+
+
+@pytest.mark.parametrize('number', [signal.SIGTERM, signal.SIGINT])
+def test_a_stop_closes_down_cleanly(served, number):
+    """Verify that `TERM` from a service manager, or `INT` from a terminal, closes down, logs it and exits with 0."""
+    process = served.process
+    process.send_signal(number)
+    assert process.wait(timeout=30) == 0, served.output()
+    served.process = None
+    assert events(served.setup.storage, 'stopped'), 'the stop is logged'
+    assert not (served.setup.storage / 'control.sock').exists(), 'the control socket is removed'
 
 
 def test_a_restart_follows_running_jobs_and_cancels_waiting_ones(served):

@@ -49,9 +49,7 @@ def _normal(value: Any) -> Any:
         return value
     if isinstance(value, dict):
         return {key: _normal(item) for key, item in value.items()}
-    if isinstance(value, list):
-        return [_normal(item) for item in value]
-    return value
+    return [_normal(item) for item in value]
 
 
 def canonical(value: Any) -> str:
@@ -118,7 +116,7 @@ def _allowed(prefix: str, names: list[str]) -> str:
     if len(prefix) + len(listed) <= LINE:
         return prefix + listed
     shown: list[str] = []
-    for name in names:
+    for name in names:  # pragma: no branch - the whole list did not fit above, so some name always overflows
         tail = f' and {len(names) - len(shown) - 1} more'
         if len(prefix) + len(', '.join(shown + [name])) + len(tail) + 1 > LINE:
             break

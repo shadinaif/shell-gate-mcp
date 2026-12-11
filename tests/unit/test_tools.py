@@ -60,6 +60,15 @@ def test_every_schema_is_closed_and_described(name):
     assert closed(tool(name).inputSchema) == [], closed(tool(name).inputSchema)
 
 
+def test_the_schema_check_finds_an_open_object_and_a_missing_description():
+    """Verify that the check above would catch an object left open and a field described badly, at any depth."""
+    schema = {'type': 'object', 'additionalProperties': False, 'properties': {
+        'items': {'type': 'array', 'description': 'Things.', 'items': {
+            'type': 'object', 'properties': {'name': {'type': 'string', 'description': 'One\ntwo.'}}}},
+    }}
+    assert closed(schema) == ['input.items[]', 'input.items[].name description'], closed(schema)
+
+
 @pytest.mark.parametrize('name', NAMES)
 def test_no_tool_declares_an_output_schema_or_asks_to_be_loaded_upfront(name):
     """Verify that answers are text only, with no `outputSchema`, and no tool asks to be loaded upfront."""
@@ -170,6 +179,12 @@ async def test_a_denial_is_not_an_error(rig):
     ('run_command', {'cmd': 'sample.echo', 'args': {}, 'request_key': 'abcd', 'tail': -1}, 'tail must be at least 0'),
     ('wait_job', {'job_id': 'j-1', 'wait_s': 'soon'}, 'wait_s must be a whole number'),
     ('wait_job', {'job_id': 'j-1', 'wait_s': True}, 'wait_s must be a whole number'),
+    ('wait_job', {'job_id': 7}, 'job_id must be text'),
+    ('search_output', {'job_id': 'j-1', 'pattern': 'x', 'ignore_case': 'yes'}, 'ignore_case must be true or false'),
+    ('list_jobs', {'statuses': 'running'}, 'statuses must be a list of job states'),
+    ('run_command', {'cmd': 'sample.echo', 'args': 'text=hi', 'request_key': 'abcd'}, 'args must be an object'),
+    ('run_command', {'cmd': 'sample.echo', 'args': '["hi"]', 'request_key': 'abcd'}, 'args must be an object'),
+    ('run_command', {'cmd': 'sample.echo', 'args': ['hi'], 'request_key': 'abcd'}, 'args must be an object'),
 ])
 async def test_tool_arguments_are_checked_by_the_layer(rig, name, arguments, error):
     """Verify that each mistake in a tool's own arguments is an error with the layer's message, logged as a refusal."""
@@ -216,3 +231,20 @@ async def test_the_whole_flow_through_the_tools(rig):
     assert ran['job_id'] in listed['jobs'], listed
     _, page = await call(rig, 'read_output', {'job_id': ran['job_id']})
     assert page['text'] == '[end: no lines]' and page['done'] is False, page
+
+
+@pytest.mark.parametrize('arguments', [['j-1'], 'j-1', None])
+async def test_arguments_that_are_not_an_object_are_an_error(rig, arguments):
+    """Verify that a call whose arguments are not an object is an error, rather than a crash."""
+    is_error, answer = await call(rig, 'wait_job', arguments)
+    assert is_error and answer == {'errors': ['arguments must be an object']}, answer
+
+
+async def test_search_and_cancel_through_the_tools(rig):
+    """Verify that `search_output` and `cancel_job` reach the gate and answer as it does."""
+    rig.quick('alpha', 'beta')
+    _, ran = await call(rig, 'run_command', {'cmd': 'sample.echo', 'args': {'text': 'hi'}, 'request_key': 'find-0001'})
+    is_error, found = await call(rig, 'search_output', {'job_id': ran['job_id'], 'pattern': 'beta'})
+    assert not is_error and found['matches'] == '2  beta\n[end: line 2]', found
+    is_error, cancelled = await call(rig, 'cancel_job', {'job_id': ran['job_id']})
+    assert not is_error and cancelled['already_ended'] is True, cancelled

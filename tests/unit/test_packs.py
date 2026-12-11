@@ -263,6 +263,43 @@ BROKEN = {
         lambda s: (s.paths.commands / 'notes.txt').write_text('x'),
         'notes.txt: the root of commands/ holds only namespace folders and packs.lock',
     ),
+    'a pack.yaml that is not a mapping': (
+        lambda s: (s.paths.commands / 'sample' / 'pack.yaml').write_text('- sample\n'),
+        'sample: pack.yaml must be a mapping',
+    ),
+    'a homepage that is not text': (
+        lambda s: edit_yaml(s.paths.commands / 'sample' / 'pack.yaml', lambda d: d.update(homepage=['x'])),
+        'sample: homepage must be text',
+    ),
+    'a validator_env that is not a list': (
+        lambda s: edit_yaml(s.paths.commands / 'sample' / 'pack.yaml', lambda d: d.update(
+            validator_env='SAMPLE_PROTECTED')),
+        'sample: validator_env must be a list of variable names',
+    ),
+    'an exec that is not a list of text': (
+        lambda s: edit_yaml(cmd_dir(s) / 'command.yaml', lambda d: d.update({'exec': 'echo {text}'})),
+        'sample.echo: exec must be a list of text elements',
+    ),
+    'a command.yaml with no args': (
+        lambda s: edit_yaml(cmd_dir(s) / 'command.yaml', lambda d: (d.pop('args'), d.update({'exec': ['true']}))),
+        'sample.echo: command.yaml needs args',
+    ),
+    'a command.yaml that is not a mapping': (
+        lambda s: (cmd_dir(s) / 'command.yaml').write_text('- echo\n'),
+        'sample.echo: command.yaml must be a mapping',
+    ),
+    'a symbolic link beside pack.yaml': (
+        lambda s: os.symlink('/etc/hostname', s.paths.commands / 'sample' / 'link'),
+        'sample/link: a symbolic link; commands/ holds only folders and regular files',
+    ),
+    'a folder inside _helpers': (
+        lambda s: (s.paths.commands / 'sample' / '_helpers' / 'more').mkdir(),
+        'sample/_helpers/more: _helpers/ holds only modules and their usage lists',
+    ),
+    'a usage list that does not load': (
+        lambda s: (s.paths.commands / 'sample' / '_helpers' / 'names.yaml').write_text('[sample.checked\n'),
+        'sample/_helpers/names.yaml must be a list of command names',
+    ),
 }
 
 
@@ -454,3 +491,61 @@ def test_pack_commands_of_a_refused_pack(setup):
     found = pack_commands(setup.paths.commands, 'sample', max_args_kb=64)
     assert len(found) == 8 and {item.status for item in found} == {'refused'}, [item.status for item in found]
     assert found[0].name == 'sample.checked', 'the names come from the folders, even for a refused pack'
+
+
+def test_a_pack_yaml_that_does_not_load_is_refused(setup):
+    """Verify that a `pack.yaml` that is not YAML refuses its pack, saying why."""
+    (setup.paths.commands / 'sample' / 'pack.yaml').write_text('name: [sample\n')
+    found = check(setup)
+    assert len(found) == 1 and found[0].startswith('sample: pack.yaml does not load: '), found
+
+
+@pytest.mark.parametrize(('make', 'message'), [
+    (lambda root: os.symlink('/tmp', root / 'linked'),
+     'linked: a symbolic link; commands/ holds only folders and regular files'),
+    (lambda root: (root / 'Bad').mkdir(),
+     "Bad: 'Bad' must start with a lowercase letter, then hold only lowercase letters, digits and hyphens"),
+    (lambda root: (root / '_shared').mkdir(),
+     "_shared: '_shared' must start with a lowercase letter, then hold only lowercase letters, digits and hyphens"),
+])
+def test_what_the_root_of_commands_may_hold(setup, make, message):
+    """Verify that a link, or a folder whose name breaks the name rule, at the root of `commands/` is refused."""
+    make(setup.paths.commands)
+    assert message in check(setup), check(setup)
+
+
+def test_an_empty_lock_file_has_no_entries(setup):
+    """Verify that an empty `packs.lock` reads as no entry at all, so every pack is refused for having none."""
+    write_private(setup.paths.packs_lock, '')
+    assert read_lock(setup.paths.commands) == {}, 'an empty file holds no entry'
+    assert sorted(tree_problems(setup.paths.commands, max_args_kb=64)) == [
+        'other: no entry in packs.lock', 'sample: no entry in packs.lock'], 'each pack must be named'
+
+
+def test_a_lock_of_the_wrong_shape_is_refused(setup):
+    """Verify that a `packs.lock` that does not map each pack to an entry is refused, and so is every command."""
+    write_private(setup.paths.packs_lock, '- sample\n')
+    expected = 'packs.lock does not load: it must map each pack to its entry'
+    assert tree_problems(setup.paths.commands, max_args_kb=64) == [expected], 'the lock is refused'
+    found = find_command(setup.paths.commands, 'sample.echo', max_args_kb=64)
+    assert (found.status, found.reason) == ('refused', f"pack 'sample' is refused: {expected}"), found
+
+
+def test_find_command_in_a_pack_whose_pack_yaml_is_broken(setup):
+    """Verify that a command of a local pack whose `pack.yaml` no longer loads is refused, saying why."""
+    setup.lock(local=True)
+    (setup.paths.commands / 'sample' / 'pack.yaml').write_text('- sample\n')
+    found = find_command(setup.paths.commands, 'sample.echo', max_args_kb=64)
+    assert (found.status, found.reason) == ('refused', "pack 'sample' is refused: sample: pack.yaml must be a mapping")
+
+
+def test_list_packs_of_a_pack_whose_pack_yaml_is_broken(setup):
+    """Verify that a pack whose `pack.yaml` does not load, or is not a mapping, is listed refused or with no text."""
+    setup.lock(local=True)
+    path = setup.paths.commands / 'sample' / 'pack.yaml'
+    path.write_text('name: [sample\n')
+    broken = {pack.name: pack for pack in list_packs(setup.paths.commands)}['sample']
+    assert (broken.refused, broken.description) == ('pack.yaml does not load', ''), broken
+    path.write_text('- sample\n')
+    odd = {pack.name: pack for pack in list_packs(setup.paths.commands)}['sample']
+    assert (odd.refused, odd.description, odd.count) == (None, '', 8), odd

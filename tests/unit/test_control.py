@@ -97,3 +97,68 @@ async def test_a_broken_request_is_refused(tmp_path):
         assert b'error' in await asyncio.to_thread(raw), 'a broken request gets an error'
     finally:
         await server.stop()
+
+
+async def test_a_request_that_is_not_an_object_is_refused(tmp_path):
+    """Verify that JSON that is not an object is answered with an error, rather than reaching the handler."""
+    path = tmp_path / 'control.sock'
+    server = ControlServer(path, echo, audit=AuditLog(tmp_path / 'audit.log'))
+    await server.start()
+    try:
+        def raw():
+            with socket.socket(socket.AF_UNIX) as conn:
+                conn.connect(str(path))
+                conn.sendall(b'["pending"]\n')
+                return conn.makefile('rb').readline()
+
+        answer = await asyncio.to_thread(raw)
+    finally:
+        await server.stop()
+    assert answer == b'{"error": "a broken request: a request is a JSON object"}\n', answer
+
+
+async def test_a_connection_that_fails_is_dropped_and_the_server_carries_on(tmp_path):
+    """Verify that a connection whose socket fails is closed quietly, and the next one is answered."""
+    path = tmp_path / 'control.sock'
+    failing = [True]
+
+    def peer(_conn):
+        if failing:
+            failing.pop()
+            raise OSError('the socket went away')
+        return os.getuid()
+
+    server = ControlServer(path, echo, audit=AuditLog(tmp_path / 'audit.log'), peer_uid=peer)
+    await server.start()
+    try:
+        with pytest.raises((NotRunning, ConnectionResetError)):
+            await call(path, {'op': 'pending'})
+        assert await call(path, {'op': 'pending'}) == {'echo': {'op': 'pending'}}, 'the next connection is answered'
+    finally:
+        await server.stop()
+
+
+async def test_stopping_a_server_that_never_started_removes_a_left_over_socket(tmp_path):
+    """Verify that stopping a server that never listened still removes a socket left from an earlier run."""
+    path = tmp_path / 'control.sock'
+    path.write_text('')
+    await ControlServer(path, echo, audit=AuditLog(tmp_path / 'audit.log')).stop()
+    assert not path.exists(), 'the left-over socket is gone'
+
+
+async def test_a_server_that_closes_without_answering_is_not_running(tmp_path):
+    """Verify that a socket that takes the request and closes without an answer counts as no server."""
+    path = tmp_path / 'control.sock'
+
+    async def hang_up(reader, writer):
+        await reader.readline()
+        writer.close()
+
+    server = await asyncio.start_unix_server(hang_up, path=str(path))
+    try:
+        with pytest.raises(NotRunning) as caught:
+            await call(path, {'op': 'pending'})
+    finally:
+        server.close()
+        await server.wait_closed()
+    assert str(caught.value) == 'the server is not running', str(caught.value)

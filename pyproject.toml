@@ -78,6 +78,8 @@ markers = [
 [tool.coverage.run]
 patch = ["subprocess"]
 parallel = true
+sigterm = true
+branch = true
 source = ["shell_gate", "tests"]
 omit = ["tests/fixtures/*"]
 

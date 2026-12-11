@@ -1,10 +1,21 @@
 """Tests for how a channel is opened: the forced SSH options, jump hosts, the `self` command and its scope."""
 # pylint: disable=redefined-outer-name
+import asyncio
 import shlex
+import types
 
 import pytest
 
-from shell_gate.channels import describe_failure, jump_proxy, self_argv, ssh_argv, under_systemd_service
+from shell_gate.channels import (
+    Channel,
+    SubprocessLauncher,
+    describe_failure,
+    jump_proxy,
+    needs_scope,
+    self_argv,
+    ssh_argv,
+    under_systemd_service,
+)
 from shell_gate.config import JumpHost, SelfTarget, SshTarget
 from shell_gate.paths import FIXED_PATH, InstancePaths
 
@@ -129,3 +140,57 @@ def test_an_unknown_failure_keeps_the_message():
     assert describe_failure('kex_exchange_identification: read: Connection reset by peer') == (
         'the connection failed: kex_exchange_identification: read: Connection reset by peer')
     assert describe_failure('') == 'the connection failed with no message', 'an empty message still says something'
+
+
+def test_a_control_group_that_cannot_be_read_needs_no_scope(monkeypatch):
+    """Verify that a system with no readable `/proc/self/cgroup`, such as macOS, is taken as not under systemd."""
+    class Missing:
+        """A path that cannot be read."""
+
+        def __init__(self, *parts):
+            self.parts = parts
+
+        def read_text(self, encoding=None):
+            """Fail as a missing file does."""
+            raise FileNotFoundError(2, 'No such file or directory', encoding)
+
+    monkeypatch.setattr('shell_gate.channels.Path', Missing)
+    assert needs_scope() is False, 'an unreadable control group means no scope'
+
+
+async def test_a_channel_carries_its_output_and_stderr():
+    """Verify that a channel delivers what the process read on stdin to its stdout, and what it printed to stderr."""
+    channel = await SubprocessLauncher()(['sh', '-c', 'cat; echo oops >&2'], b'hello\n', new_session=False)
+    assert await channel.stdout.read() == b'hello\n', 'stdin reaches the process'
+    assert await channel.wait() == 0 and channel.returncode == 0, 'the exit code is kept'
+    assert await channel.stderr_text() == 'oops\n', 'stderr is kept'
+
+
+async def test_a_process_that_closes_its_stdin_early_is_not_an_error():
+    """Verify that a process closing stdin before reading it all ends normally, with the broken pipe ignored."""
+    channel = await SubprocessLauncher()(['sh', '-c', 'exec 0<&-; echo done'], b'x' * 1_000_000, new_session=True)
+    assert await channel.wait() == 0, 'the process ended on its own'
+    assert await channel.stdout.read() == b'done\n', 'its output still arrives'
+    await asyncio.wait_for(channel._feeder, 5)  # pylint: disable=protected-access
+
+
+async def test_killing_a_channel_with_no_transport_of_its_own():
+    """Verify that a channel whose process object keeps no transport is still killed without error."""
+    killed = []
+    stdout, stderr = asyncio.StreamReader(), asyncio.StreamReader()
+    stdout.feed_eof()
+    stderr.feed_eof()
+    stdin = types.SimpleNamespace(close=lambda: None)
+    process = types.SimpleNamespace(stdout=stdout, stderr=stderr, stdin=stdin, pid=0, kill=lambda: killed.append(1))
+    channel = Channel(process, b'', new_session=False)
+    channel.kill()
+    assert killed == [1], 'the process is killed'
+    await channel._feeder  # pylint: disable=protected-access
+
+
+async def test_stderr_that_does_not_end_gives_nothing_after_two_seconds():
+    """Verify that a process still holding stderr open after two seconds gives no stderr text, instead of a hang."""
+    channel = await SubprocessLauncher()(['sh', '-c', 'echo partial >&2; sleep 30'], b'', new_session=True)
+    assert await channel.stderr_text() == '', 'nothing is returned while stderr stays open'
+    channel.kill()
+    await channel.wait()

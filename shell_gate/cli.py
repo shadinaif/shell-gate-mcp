@@ -310,11 +310,10 @@ def _log(paths: InstancePaths, args: argparse.Namespace) -> int:
     for entry in items:
         say(logview.readable(entry))
     if args.follow:
-        stop = asyncio.Event()
         try:
-            asyncio.run(logview.follow(config.storage.dir, say, stop=stop))
+            asyncio.run(logview.follow(config.storage.dir, say, stop=asyncio.Event()))
         except KeyboardInterrupt:
-            return 0
+            pass
     return 0
 
 
