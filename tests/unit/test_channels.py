@@ -167,8 +167,14 @@ async def test_a_channel_carries_its_output_and_stderr():
 
 
 async def test_a_process_that_closes_its_stdin_early_is_not_an_error():
-    """Verify that a process closing stdin before reading it all ends normally, with the broken pipe ignored."""
-    channel = await SubprocessLauncher()(['sh', '-c', 'exec 0<&-; echo done'], b'x' * 1_000_000, new_session=True)
+    """Verify that a process closing stdin before reading it all ends normally, with the broken pipe ignored.
+
+    The process reads one byte before it closes stdin, so the close always comes once the layer has started writing
+    more than a pipe holds, and the write fails with a broken pipe. A process closing stdin before the first write
+    lets that write be dropped without any error, so the test would not always reach the broken pipe.
+    """
+    channel = await SubprocessLauncher()(['sh', '-c', 'head -c 1 >/dev/null; exec 0<&-; echo done'], b'x' * 1_000_000,
+                                         new_session=True)
     assert await channel.wait() == 0, 'the process ended on its own'
     assert await channel.stdout.read() == b'done\n', 'its output still arrives'
     await asyncio.wait_for(channel._feeder, 5)  # pylint: disable=protected-access
