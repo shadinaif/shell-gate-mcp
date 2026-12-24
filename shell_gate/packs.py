@@ -36,6 +36,11 @@ class PackError(Exception):
     """A pack, or `packs.lock`, that cannot be read."""
 
     def __init__(self, problems: list[str]) -> None:
+        """Keep the problems, and use them, one on each line, as the message.
+
+        Args:
+            problems: Every problem found.
+        """
         super().__init__('\n'.join(problems))
         self.problems = problems
 
@@ -96,11 +101,26 @@ class PackListing:
 
 
 def _sha(data: bytes) -> str:
+    """Return the SHA-256 of some bytes, as `sha256:` and the hex digest.
+
+    Args:
+        data: The bytes.
+
+    Returns:
+        The digest.
+    """
     return 'sha256:' + hashlib.sha256(data).hexdigest()
 
 
 def pack_hash(folder: Path) -> str:
-    """Return a hash of a whole pack folder: every path, its kind, its mode and its content."""
+    """Return a hash of a whole pack folder: every path, its kind, its mode and its content.
+
+    Args:
+        folder: The pack folder.
+
+    Returns:
+        `sha256:` and the hex digest.
+    """
     digest = hashlib.sha256()
     for root, folders, files in os.walk(folder):
         folders.sort()
@@ -122,7 +142,17 @@ def pack_hash(folder: Path) -> str:
 
 
 def read_lock(commands: Path) -> dict[str, dict[str, Any]]:
-    """Return `packs.lock`, or no entry at all when it does not exist."""
+    """Return `packs.lock`, or no entry at all when it does not exist.
+
+    Args:
+        commands: The `commands/` folder that holds `packs.lock`.
+
+    Returns:
+        The entries, by pack name.
+
+    Raises:
+        PackError: When the file does not load, or is not a mapping of packs to entries.
+    """
     path = commands / 'packs.lock'
     if not path.exists():
         return {}
@@ -138,7 +168,15 @@ def read_lock(commands: Path) -> dict[str, dict[str, Any]]:
 
 
 def lock_refusal(folder: Path, lock: dict[str, dict[str, Any]]) -> str | None:
-    """Return why a pack is refused by the lock, or None."""
+    """Return why a pack is refused by the lock, or None.
+
+    Args:
+        folder: The pack folder; its name is its entry in the lock.
+        lock: The entries of `packs.lock`, by pack.
+
+    Returns:
+        The refusal, or None when the lock accepts the pack.
+    """
     entry = lock.get(folder.name)
     if entry is None:
         return 'no entry in packs.lock'
@@ -148,6 +186,15 @@ def lock_refusal(folder: Path, lock: dict[str, dict[str, Any]]) -> str | None:
 
 
 def _kind(path: Path, rel: str) -> str | None:
+    """Return why an entry of `commands/` is refused for what it is, or None for a folder or a plain file.
+
+    Args:
+        path: The entry.
+        rel: The entry relative to `commands/`, as the problem names it.
+
+    Returns:
+        The problem, or None.
+    """
     info = path.lstat()
     kinds = ((stat.S_ISLNK, 'a symbolic link'), (stat.S_ISFIFO, 'a pipe'), (stat.S_ISSOCK, 'a socket'),
              (stat.S_ISCHR, 'a device'), (stat.S_ISBLK, 'a device'))
@@ -160,7 +207,15 @@ def _kind(path: Path, rel: str) -> str | None:
 
 
 def load_meta(folder: Path, max_args_kb: int) -> tuple[PackMeta | None, list[str]]:
-    """Read and check a pack's `pack.yaml`."""
+    """Read and check a pack's `pack.yaml`.
+
+    Args:
+        folder: The pack folder.
+        max_args_kb: The instance's `limits.max_args_kb`; no pack or command may set more.
+
+    Returns:
+        The pack, or None when it is refused, and every problem found.
+    """
     pack = folder.name
     path = folder / 'pack.yaml'
     if not path.is_file():
@@ -210,6 +265,16 @@ def load_meta(folder: Path, max_args_kb: int) -> tuple[PackMeta | None, list[str
 
 
 def _limit(data: dict[str, Any], where: str, max_args_kb: int) -> list[str]:
+    """Return the problem with a `max_args_kb` field, if it has one.
+
+    Args:
+        data: The manifest that may set it.
+        where: The pack or command, as the problem names it.
+        max_args_kb: The instance's `limits.max_args_kb`; no pack or command may set more.
+
+    Returns:
+        The problem, or none when the field is good or left out.
+    """
     if 'max_args_kb' not in data:
         return []
     value = data['max_args_kb']
@@ -221,6 +286,16 @@ def _limit(data: dict[str, Any], where: str, max_args_kb: int) -> list[str]:
 
 
 def _placeholders(name: str, elements: Any, args: Any) -> list[str]:
+    """Return every problem with an `exec` list and the arguments its placeholders name.
+
+    Args:
+        name: The command name, as the problems name it.
+        elements: The `exec` list as read.
+        args: The command's `args` schema, whose required arguments placeholders may name.
+
+    Returns:
+        The problems; none when the list is good.
+    """
     if not isinstance(elements, list) or not elements or not all(isinstance(item, str) for item in elements):
         return [f'{name}: exec must be a list of text elements']
     properties = args.get('properties', {}) if isinstance(args, dict) else {}
@@ -245,6 +320,17 @@ def _placeholders(name: str, elements: Any, args: Any) -> list[str]:
 
 
 def _named_file(name: str, folder: Path, field_name: str, value: Any) -> list[str]:
+    """Return the problem with a file a manifest names, if any.
+
+    Args:
+        name: The command name, as the problem names it.
+        folder: The command's folder, where the file must be.
+        field_name: The manifest field that names the file, such as `script`.
+        value: The file name as written.
+
+    Returns:
+        The problem, or none when the file is good.
+    """
     if not isinstance(value, str) or not value or '/' in value or value in ('.', '..') or value == 'command.yaml':
         return [f"{name}: {field_name} '{value}' must be a plain file name inside the command's own folder"]
     path = folder / value
@@ -254,7 +340,16 @@ def _named_file(name: str, folder: Path, field_name: str, value: Any) -> list[st
 
 
 def load_command(folder: Path, name: str, max_args_kb: int) -> tuple[Command | None, list[str]]:
-    """Read and check a command's `command.yaml` and the files it names."""
+    """Read and check a command's `command.yaml` and the files it names.
+
+    Args:
+        folder: The command's folder.
+        name: The command name, `namespace.command`.
+        max_args_kb: The instance's `limits.max_args_kb`; no pack or command may set more.
+
+    Returns:
+        The command, or None when it is broken, and every problem found.
+    """
     path = folder / 'command.yaml'
     raw = path.read_bytes()
     try:
@@ -295,6 +390,14 @@ def load_command(folder: Path, name: str, max_args_kb: int) -> tuple[Command | N
 
 
 def _compiled(entry: Path) -> bool:
+    """Return whether an entry is compiled Python: a `__pycache__` folder or a `.pyc` file.
+
+    Args:
+        entry: The entry.
+
+    Returns:
+        True when it is.
+    """
     return entry.name == '__pycache__' or entry.suffix == '.pyc'
 
 
@@ -302,17 +405,37 @@ class _Scan:
     """One pass over `commands/`, collecting every problem and every command it finds."""
 
     def __init__(self, commands: Path, max_args_kb: int) -> None:
+        """Start with no problem found.
+
+        Args:
+            commands: The `commands/` folder.
+            max_args_kb: The instance's `limits.max_args_kb`; no pack or command may set more.
+        """
         self.commands = commands
         self.max_args_kb = max_args_kb
         self.problems: list[str] = []
         self.found: dict[str, list[str]] = {}
 
     def rel(self, path: Path) -> str:
-        """Return a path relative to `commands/`."""
+        """Return a path relative to `commands/`.
+
+        Args:
+            path: A path inside `commands/`.
+
+        Returns:
+            The relative path, with `/` between its parts.
+        """
         return path.relative_to(self.commands).as_posix()
 
     def entry_ok(self, path: Path) -> bool:
-        """Report a link, a special file, a file with several links or compiled Python; return whether it passed."""
+        """Report a link, a special file, a file with several links or compiled Python; return whether it passed.
+
+        Args:
+            path: The entry.
+
+        Returns:
+            True when the entry passed.
+        """
         problem = _kind(path, self.rel(path))
         if problem:
             self.problems.append(problem)
@@ -323,7 +446,11 @@ class _Scan:
         return True
 
     def namespace(self, folder: Path) -> None:
-        """Check one pack's folder."""
+        """Check one pack's folder.
+
+        Args:
+            folder: The pack folder.
+        """
         pack = folder.name
         self.found[pack] = []
         _, problems = load_meta(folder, self.max_args_kb)
@@ -344,7 +471,12 @@ class _Scan:
             self.helpers(helpers, pack)
 
     def folder(self, folder: Path, dotted: str) -> None:
-        """Check a group or command folder, and what it holds."""
+        """Check a group or command folder, and what it holds.
+
+        Args:
+            folder: The folder.
+            dotted: The dotted name of the folder it sits in, which the folder's own name is added to.
+        """
         name = folder.name
         rel = self.rel(folder)
         if name == '_helpers':
@@ -374,7 +506,13 @@ class _Scan:
             self.folder(entry, dotted)
 
     def command(self, folder: Path, dotted: str, files: list[Path]) -> None:
-        """Check a command's manifest and the files in its folder."""
+        """Check a command's manifest and the files in its folder.
+
+        Args:
+            folder: The command's folder.
+            dotted: The command name, `namespace.command`.
+            files: The plain files in the folder.
+        """
         self.found[dotted.split('.')[0]].append(dotted)
         command, problems = load_command(folder, dotted, self.max_args_kb)
         self.problems += problems
@@ -391,7 +529,12 @@ class _Scan:
                     self.problems.append(f'{self.rel(entry)}: not command.yaml or a file it names')
 
     def helpers(self, folder: Path, pack: str) -> None:
-        """Check a pack's `_helpers/`."""
+        """Check a pack's `_helpers/`.
+
+        Args:
+            folder: The pack's `_helpers/` folder.
+            pack: The pack name.
+        """
         for entry in sorted(folder.iterdir()):
             if not self.entry_ok(entry):
                 continue
@@ -414,7 +557,12 @@ class _Scan:
             self.usage(usage, pack)
 
     def usage(self, path: Path, pack: str) -> None:
-        """Check a helper's usage list."""
+        """Check a helper's usage list.
+
+        Args:
+            path: The helper's usage list, a `.yaml` file.
+            pack: The pack name.
+        """
         rel = self.rel(path)
         try:
             names = load_file(path)
@@ -428,7 +576,11 @@ class _Scan:
                 self.problems.append(f"{rel} lists '{name}', which is not a command in {pack}")
 
     def lock(self, namespaces: list[Path]) -> None:
-        """Check `packs.lock` against the pack folders."""
+        """Check `packs.lock` against the pack folders.
+
+        Args:
+            namespaces: The pack folders found.
+        """
         try:
             lock = read_lock(self.commands)
         except PackError as error:
@@ -445,7 +597,15 @@ class _Scan:
 
 
 def tree_problems(commands: Path, *, max_args_kb: int) -> list[str]:
-    """Return every problem the startup checks find in `commands/`, not only the first."""
+    """Return every problem the startup checks find in `commands/`, not only the first.
+
+    Args:
+        commands: The `commands/` folder.
+        max_args_kb: The instance's `limits.max_args_kb`; no pack or command may set more.
+
+    Returns:
+        The problems; none when there are none or `commands/` does not exist.
+    """
     scan = _Scan(commands, max_args_kb)
     namespaces: list[Path] = []
     if not commands.is_dir():
@@ -468,6 +628,15 @@ def tree_problems(commands: Path, *, max_args_kb: int) -> list[str]:
 
 
 def _pack_refusal(commands: Path, pack: str) -> str | None:
+    """Return why `packs.lock` refuses a pack, or None.
+
+    Args:
+        commands: The `commands/` folder.
+        pack: The pack name.
+
+    Returns:
+        The first problem of the lock, the refusal, or None.
+    """
     try:
         lock = read_lock(commands)
     except PackError as error:
@@ -476,7 +645,16 @@ def _pack_refusal(commands: Path, pack: str) -> str | None:
 
 
 def find_command(commands: Path, cmd: str, *, max_args_kb: int) -> Lookup:
-    """Look a command up as `run_command` does on every call: its folder, its pack, then its manifest."""
+    """Look a command up as `run_command` does on every call: its folder, its pack, then its manifest.
+
+    Args:
+        commands: The `commands/` folder.
+        cmd: The command name, `namespace.command`.
+        max_args_kb: The instance's `limits.max_args_kb`; no pack or command may set more.
+
+    Returns:
+        The lookup: the command, or why it is missing, refused or broken.
+    """
     parts = cmd.split('.')
     folder = commands.joinpath(*parts)
     pack_folder = commands / parts[0]
@@ -495,6 +673,15 @@ def find_command(commands: Path, cmd: str, *, max_args_kb: int) -> Lookup:
 
 
 def _command_names(folder: Path, dotted: str) -> list[str]:
+    """Return the names of every command under a folder, sorted.
+
+    Args:
+        folder: A pack or group folder.
+        dotted: The dotted name of that folder.
+
+    Returns:
+        The command names.
+    """
     names = []
     for entry in sorted(folder.iterdir()):
         if not entry.is_dir() or entry.is_symlink() or entry.name.startswith('_'):
@@ -508,7 +695,14 @@ def _command_names(folder: Path, dotted: str) -> list[str]:
 
 
 def installed(commands: Path) -> list[str]:
-    """Return the names of the pack folders in `commands/`."""
+    """Return the names of the pack folders in `commands/`.
+
+    Args:
+        commands: The `commands/` folder.
+
+    Returns:
+        The names, sorted; none when `commands/` does not exist.
+    """
     if not commands.is_dir():
         return []
     return sorted(entry.name for entry in commands.iterdir()
@@ -516,7 +710,14 @@ def installed(commands: Path) -> list[str]:
 
 
 def list_packs(commands: Path) -> list[PackListing]:
-    """Return every installed pack, with how many commands it has, its description, or why it is refused."""
+    """Return every installed pack, with how many commands it has, its description, or why it is refused.
+
+    Args:
+        commands: The `commands/` folder.
+
+    Returns:
+        The packs, sorted by name.
+    """
     listings = []
     for pack in installed(commands):
         folder = commands / pack
@@ -534,6 +735,15 @@ def list_packs(commands: Path) -> list[PackListing]:
 
 
 def pack_commands(commands: Path, pack: str, *, max_args_kb: int) -> list[Lookup]:
-    """Return a lookup for each command of a pack, sorted by name."""
+    """Return a lookup for each command of a pack, sorted by name.
+
+    Args:
+        commands: The `commands/` folder.
+        pack: The pack name.
+        max_args_kb: The instance's `limits.max_args_kb`; no pack or command may set more.
+
+    Returns:
+        The lookups.
+    """
     return [find_command(commands, name, max_args_kb=max_args_kb)
             for name in _command_names(commands / pack, pack)]

@@ -18,7 +18,17 @@ ROTATED = re.compile(r'^audit\.log\.(\d+)(\.gz)?$')
 
 
 def since_seconds(text: str) -> int:
-    """Return how far back `--since` reaches, from forms such as `1d`, `3h`, `30m` or `45s`."""
+    """Return how far back `--since` reaches, from forms such as `1d`, `3h`, `30m` or `45s`.
+
+    Args:
+        text: The `--since` value.
+
+    Returns:
+        The number of seconds.
+
+    Raises:
+        ValueError: When the text is not a number followed by `d`, `h`, `m` or `s`.
+    """
     match = re.fullmatch(r'(\d+)([dhms])', text)
     if not match:
         raise ValueError(f'--since takes a number and d, h, m or s, such as 1d or 30m, not {text!r}')
@@ -26,7 +36,14 @@ def since_seconds(text: str) -> int:
 
 
 def files(storage: Path) -> list[Path]:
-    """Return `audit.log` and the files a rotation renamed beside it, oldest first."""
+    """Return `audit.log` and the files a rotation renamed beside it, oldest first.
+
+    Args:
+        storage: The storage folder that holds `audit.log`.
+
+    Returns:
+        The files; none when the storage folder does not exist.
+    """
     rotated = []
     for path in storage.iterdir() if storage.is_dir() else []:
         match = ROTATED.match(path.name)
@@ -39,6 +56,14 @@ def files(storage: Path) -> list[Path]:
 
 
 def _lines(path: Path) -> Iterator[str]:
+    """Yield the lines of a log file, compressed or not, with undecodable bytes replaced.
+
+    Args:
+        path: The log file; a `.gz` one is read through gzip.
+
+    Yields:
+        Each line, with its line ending.
+    """
     if path.suffix == '.gz':
         with gzip.open(path, 'rt', encoding='utf-8', errors='replace') as handle:
             yield from handle
@@ -48,7 +73,14 @@ def _lines(path: Path) -> Iterator[str]:
 
 
 def entries(storage: Path) -> Iterator[dict[str, Any]]:
-    """Return every entry, oldest first, rotated files included."""
+    """Return every entry, oldest first, rotated files included.
+
+    Args:
+        storage: The storage folder that holds `audit.log`.
+
+    Yields:
+        Each entry that is a JSON object; other lines are skipped.
+    """
     for path in files(storage):
         for line in _lines(path):
             try:
@@ -60,6 +92,14 @@ def entries(storage: Path) -> Iterator[dict[str, Any]]:
 
 
 def _moment(entry: dict[str, Any]) -> float:
+    """Return an entry's time in seconds since the epoch, or 0 when it has none that can be read.
+
+    Args:
+        entry: The log entry.
+
+    Returns:
+        The time.
+    """
     try:
         return float(calendar.timegm(time.strptime(entry['time'], '%Y-%m-%dT%H:%M:%SZ')))
     except (KeyError, ValueError):
@@ -67,10 +107,26 @@ def _moment(entry: dict[str, Any]) -> float:
 
 
 def _args(args: Any) -> str:
+    """Return a command's arguments as one line of JSON, escaped for the terminal.
+
+    Args:
+        args: The arguments.
+
+    Returns:
+        The line.
+    """
     return escape(compact(args))
 
 
 def _who(entry: dict[str, Any]) -> str:
+    """Return who did what an entry records, and who ran `sudo` for them.
+
+    Args:
+        entry: The log entry.
+
+    Returns:
+        The text, such as `alice, through sudo by bob`.
+    """
     text = str(entry.get('by', ''))
     if entry.get('sudo_user'):
         text += f", through sudo by {entry['sudo_user']}"
@@ -78,6 +134,14 @@ def _who(entry: dict[str, Any]) -> str:
 
 
 def _details(entry: dict[str, Any]) -> str:
+    """Return what matters about an entry, after its time, job and event.
+
+    Args:
+        entry: The log entry.
+
+    Returns:
+        The details, which depend on the event.
+    """
     event = entry.get('event')
     if event == 'requested':
         text = f"{entry.get('cmd')} {_args(entry.get('args'))}  target: {entry.get('target')}  " \
@@ -108,7 +172,14 @@ def _details(entry: dict[str, Any]) -> str:
 
 
 def readable(entry: dict[str, Any]) -> str:
-    """Return one entry as one readable line: time, job, event and what matters about it."""
+    """Return one entry as one readable line: time, job, event and what matters about it.
+
+    Args:
+        entry: The log entry.
+
+    Returns:
+        The line.
+    """
     stamp = str(entry.get('time', '')).replace('T', ' ').rstrip('Z')
     parts = [stamp, str(entry.get('job') or '-'), str(entry.get('event'))]
     details = _details(entry)
@@ -119,7 +190,18 @@ def readable(entry: dict[str, Any]) -> str:
 
 def selected(items: Iterable[dict[str, Any]], *, job: str | None = None, denied: bool = False,
              since: int | None = None, now: float | None = None) -> list[dict[str, Any]]:
-    """Return the entries of one job, the refusals only, or those of a recent period."""
+    """Return the entries of one job, the refusals only, or those of a recent period.
+
+    Args:
+        items: The entries, oldest first.
+        job: Keep only the entries of this job; None keeps every job.
+        denied: Keep only denials and refused calls.
+        since: Keep only the entries of the last this many seconds; None keeps every one.
+        now: The time `since` counts back from; None uses the time now.
+
+    Returns:
+        The entries kept, in their order.
+    """
     start = (now if now is not None else time.time()) - since if since is not None else None
     found = []
     for entry in items:
@@ -134,7 +216,14 @@ def selected(items: Iterable[dict[str, Any]], *, job: str | None = None, denied:
 
 
 async def follow(storage: Path, say: Callable[[str], Any], *, stop: asyncio.Event, poll_s: float = 0.5) -> None:
-    """Print new entries as they are written, carrying on through a rotation that renames the file."""
+    """Print new entries as they are written, carrying on through a rotation that renames the file.
+
+    Args:
+        storage: The storage folder that holds `audit.log`.
+        say: Prints one readable line.
+        stop: Ends the following once set.
+        poll_s: Seconds between two looks at the file.
+    """
     path = storage / 'audit.log'
     position = path.stat().st_size if path.exists() else 0
     inode = path.stat().st_ino if path.exists() else None
@@ -162,17 +251,45 @@ async def follow(storage: Path, say: Callable[[str], Any], *, stop: asyncio.Even
 
 
 def _mb(size: float) -> str:
+    """Return a size in MB, to one decimal, with `.0` left out.
+
+    Args:
+        size: The size in bytes.
+
+    Returns:
+        The size, such as `2.5 MB`.
+    """
     text = f'{size / 1048576:.1f}'
     return (text[:-2] if text.endswith('.0') else text) + ' MB'
 
 
 def _row(label: str, count: int, details: list[str]) -> list[str]:
+    """Return the lines of one row of the summary: its label and count, then one detail on each line.
+
+    Args:
+        label: What the row counts.
+        count: How many there were.
+        details: What is behind the count, one item each.
+
+    Returns:
+        The lines.
+    """
     lines = [f'{label:<25}{count:>5}   {details[0] if details else ""}']
     lines += [f'{"":<33}{detail}' for detail in details[1:]]
     return lines
 
 
 def _grouped(items: list[dict[str, Any]], key: str, text: Callable[[dict[str, Any]], str]) -> list[str]:
+    """Return a detail for each value of a field, most common first, with its count and commonest reason.
+
+    Args:
+        items: The entries to group.
+        key: The field to group them by.
+        text: Returns the reason an entry shows.
+
+    Returns:
+        The details, one for each value.
+    """
     counts = Counter(str(item.get(key)) for item in items)
     details = []
     for name, count in counts.most_common():
@@ -182,7 +299,14 @@ def _grouped(items: list[dict[str, Any]], key: str, text: Callable[[dict[str, An
 
 
 def summary(items: Iterable[dict[str, Any]]) -> list[str]:
-    """Count the events that deserve a look, with the commands, reasons, addresses and tokens behind each count."""
+    """Count the events that deserve a look, with the commands, reasons, addresses and tokens behind each count.
+
+    Args:
+        items: The entries to count.
+
+    Returns:
+        The lines of the summary, or one line saying there is nothing to look at.
+    """
     by_event: dict[str, list[dict[str, Any]]] = {}
     for entry in items:
         by_event.setdefault(str(entry.get('event')), []).append(entry)
@@ -194,6 +318,14 @@ def summary(items: Iterable[dict[str, Any]]) -> list[str]:
     refused = by_event.get('refused_call', [])
     if refused:
         def first(item: dict[str, Any]) -> str:
+            """Return a refused call's first error, without the tool name it starts with.
+
+            Args:
+                item: The `refused_call` entry.
+
+            Returns:
+                The error.
+            """
             error = str((item.get('errors') or [''])[0])
             return error.removeprefix(f"{item.get('tool')} ")
         rows += _row('Refused calls', len(refused), _grouped(refused, 'tool', first))

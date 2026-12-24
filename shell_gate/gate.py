@@ -35,6 +35,12 @@ class CallError(Exception):
     """A mistake in the call itself: every problem found, at most 10, and whether to add the hint."""
 
     def __init__(self, errors: list[str], hint: bool = False) -> None:
+        """Keep the first 10 errors.
+
+        Args:
+            errors: Every error, in the layer's words.
+            hint: Whether the answer adds the hint on what shell-gate runs.
+        """
         super().__init__('; '.join(errors))
         self.errors = errors[:10]
         self.hint = hint
@@ -44,6 +50,12 @@ class Denied(Exception):
     """The gate saying no to a well-formed call."""
 
     def __init__(self, reason: str, hint: bool = False) -> None:
+        """Keep the reason.
+
+        Args:
+            reason: Why the call is denied.
+            hint: Whether the answer adds the hint on what shell-gate runs.
+        """
         super().__init__(reason)
         self.reason = reason
         self.hint = hint
@@ -56,7 +68,14 @@ class _Reservation:
 
 
 def ago(seconds: float) -> str:
-    """Return how long ago something happened, in its largest whole unit."""
+    """Return how long ago something happened, in its largest whole unit.
+
+    Args:
+        seconds: How long ago.
+
+    Returns:
+        The time, such as `5m ago`.
+    """
     seconds = max(0, int(seconds))
     for size, unit in ((86400, 'd'), (3600, 'h'), (60, 'm')):
         if seconds >= size:
@@ -65,7 +84,14 @@ def ago(seconds: float) -> str:
 
 
 def shown_args(args: Any) -> str:
-    """Return arguments as compact JSON, each value cut at 300 characters with its full length."""
+    """Return arguments as compact JSON, each value cut at 300 characters with its full length.
+
+    Args:
+        args: A job's arguments.
+
+    Returns:
+        The JSON text.
+    """
     if not isinstance(args, dict):
         return compact(args)
     shown = {}
@@ -81,6 +107,18 @@ class Gate:  # pylint: disable=too-many-instance-attributes,too-many-public-meth
     def __init__(self, *, paths: InstancePaths, config: Config, store: JobStore, runner: Runner, audit: AuditLog,
                  clock: Callable[[], float] = time.time, console: Callable[[str], Any] = print,
                  environ: Mapping[str, str] | None = None) -> None:
+        """Set up the gate over a job store and a runner.
+
+        Args:
+            paths: The instance's paths.
+            config: The configuration; a reload replaces it.
+            store: The job store.
+            runner: Runs the jobs on their targets.
+            audit: The audit log.
+            clock: Returns the time jobs are stamped with; tests replace it.
+            console: Prints a line on the server console.
+            environ: The server's environment, from which validators get their variables; None uses `os.environ`.
+        """
         self.paths = paths
         self.config = config
         self.store = store
@@ -94,10 +132,35 @@ class Gate:  # pylint: disable=too-many-instance-attributes,too-many-public-meth
         self.keys: dict[tuple[str, str], _Reservation] = {}
 
     def _error(self, tool: str, token: str | None, errors: list[str], hint: bool = False, **fields: Any) -> CallError:
+        """Log a refused call and return the error to raise.
+
+        Args:
+            tool: The tool called.
+            token: The name of the token the call came with; None when there is none.
+            errors: Every error, in the layer's words.
+            hint: Whether the answer adds the hint on what shell-gate runs.
+            **fields: More fields for the audit entry, such as the call itself.
+
+        Returns:
+            The error.
+        """
         self.audit.try_write('refused_call', tool=tool, token=token, errors=errors[:10], **fields)
         return CallError(errors, hint)
 
     def _own(self, tool: str, token: str, job_id: str) -> Job:
+        """Return a job of the token's, or refuse as if no such job existed.
+
+        Args:
+            tool: The tool called.
+            token: The name of the token the call came with.
+            job_id: The job's ID.
+
+        Returns:
+            The job.
+
+        Raises:
+            CallError: When the token has no such job.
+        """
         job = self.store.get(job_id)
         if job is None or job.state.token != token:
             raise self._error(tool, token, [f"no such job '{job_id}'"], job=None)
@@ -106,7 +169,17 @@ class Gate:  # pylint: disable=too-many-instance-attributes,too-many-public-meth
     # Answers
 
     def _status(self, job: Job, tail: int, lines: bool = True) -> dict[str, Any]:
-        """Return where a job stands, in `wait_job`'s shape."""
+        """Return where a job stands, in `wait_job`'s shape.
+
+        Args:
+            job: The job.
+            tail: How many of the last lines to add once it has ended.
+            lines: Whether to add the last lines at all.
+
+        Returns:
+            The status and its times, the exit code, signal and reason once it has ended, and its last lines when asked
+            for.
+        """
         state = job.state
         now = self.clock()
         if state.status == 'pending_approval':
@@ -135,6 +208,12 @@ class Gate:  # pylint: disable=too-many-instance-attributes,too-many-public-meth
         return tail_block(job, head=head, tail=tail)
 
     async def _wait(self, job: Job, seconds: float) -> None:
+        """Wait until a job ends, or the seconds pass.
+
+        Args:
+            job: The job.
+            seconds: The most seconds to wait; none at all for 0 or less.
+        """
         if job.state.status in FINAL or seconds <= 0:
             return
         try:
@@ -143,11 +222,28 @@ class Gate:  # pylint: disable=too-many-instance-attributes,too-many-public-meth
             pass
 
     def _pending_reason(self) -> str:
+        """Return the reason a waiting job gives, naming every place it can be approved.
+
+        Returns:
+            The reason, such as `waiting for approval on Telegram or the gate machine`.
+        """
         titles = [CHANNEL_TITLES[name] for name in ('telegram', 'slack') if name in self.config.approvals.channels]
         return 'waiting for approval on ' + ', '.join(titles + ['the gate machine']).replace(
             ', the gate machine', ' or the gate machine')
 
     async def _answer(self, job: Job, *, wait_s: float, tail: int, arrival: float, repeat: bool) -> dict[str, Any]:
+        """Return `run_command`'s answer: wait for a running job within the budget, then say where it stands.
+
+        Args:
+            job: The job.
+            wait_s: The most seconds the client asked to wait.
+            tail: How many of the last lines to add once it has ended.
+            arrival: When the call arrived, from the monotonic clock; the 30-second budget counts from it.
+            repeat: Whether the call repeats an earlier one with the same key.
+
+        Returns:
+            The answer: the job's ID and decision, and where it stands.
+        """
         state = job.state
         answer: dict[str, Any] = {'job_id': state.id, 'decision': state.decision}
         if repeat:
@@ -169,7 +265,23 @@ class Gate:  # pylint: disable=too-many-instance-attributes,too-many-public-meth
 
     async def run_command(self, token: str, *, cmd: str, args: Any, request_key: Any, target: str | None = None,
                           wait_s: float = 5, tail: int = 20) -> dict[str, Any]:
-        """Look the key up, run every check, start the job, and answer within the 30-second budget."""
+        """Look the key up, run every check, start the job, and answer within the 30-second budget.
+
+        Args:
+            token: The name of the token the call came with.
+            cmd: The command name, `namespace.command`.
+            args: The command's arguments, checked against its schema.
+            request_key: The key that makes a resend return the same job rather than run it again.
+            target: The target to run on; None uses `default_target`.
+            wait_s: The most seconds to wait for the job to end before answering.
+            tail: How many of the last lines to add once it has ended.
+
+        Returns:
+            The answer: the job's ID and decision, and where it stands, marked as a repeat for a resend.
+
+        Raises:
+            CallError: When the call is malformed, or its request key holds another call.
+        """
         arrival = time.monotonic()
         call = {'cmd': cmd, 'args': args, 'request_key': request_key, 'target': target}
         problem = request_key_problem(request_key)
@@ -206,18 +318,50 @@ class Gate:  # pylint: disable=too-many-instance-attributes,too-many-public-meth
         return await self._answer(job, wait_s=wait_s, tail=tail, arrival=arrival, repeat=False)
 
     def _conflict(self, token: str, key: str, job_id: str, call: dict[str, Any]) -> CallError:
+        """Log a request key used for another call, and return the error to raise.
+
+        Args:
+            token: The name of the token the call came with.
+            key: The request key.
+            job_id: The job the key holds.
+            call: The new call, for the audit log.
+
+        Returns:
+            The error.
+        """
         self.audit.try_write('key_conflict', token=token, request_key=key, job=job_id)
         return self._error('run_command', token, [f"request_key: '{key}' was used for another call, job {job_id}"],
                            **call)
 
     async def _repeat(self, token: str, key: str, job_id: str, wait_s: float, tail: int,
                       arrival: float) -> dict[str, Any]:
+        """Log a repeated call and answer with the job its key holds.
+
+        Args:
+            token: The name of the token the call came with.
+            key: The request key.
+            job_id: The job the key holds.
+            wait_s: The most seconds the client asked to wait.
+            tail: How many of the last lines to add once it has ended.
+            arrival: When the call arrived, from the monotonic clock.
+
+        Returns:
+            The answer, marked as a repeat, with when the job was requested.
+        """
         job = self.store.get(job_id)
         assert job is not None
         self.audit.try_write('repeat', token=token, request_key=key, job=job_id)
         return await self._answer(job, wait_s=wait_s, tail=tail, arrival=arrival, repeat=True)
 
     def _target_errors(self, target: str | None) -> tuple[str | None, list[str]]:
+        """Return the target a call runs on, or None and the error that says why it has none.
+
+        Args:
+            target: The target the call named; None uses `default_target`.
+
+        Returns:
+            The target name and no error, or None and the error.
+        """
         if target is None:
             if self.config.default_target is None:
                 return None, ['target: no target given and no default_target set']
@@ -229,6 +373,20 @@ class Gate:  # pylint: disable=too-many-instance-attributes,too-many-public-meth
 
     async def _check_and_start(self, token: str, call: dict[str, Any], fingerprint_text: str,
                                arrival: float) -> Job:
+        """Run every check on a new call, record it as a job, and start it or ask for approval.
+
+        Args:
+            token: The name of the token the call came with.
+            call: The call: `cmd`, `args`, `target` and `request_key`.
+            fingerprint_text: The call as canonical JSON, which a resend with the same key must match.
+            arrival: When the call arrived, from the monotonic clock; validators share what is left of the budget.
+
+        Returns:
+            The job: running, waiting for approval, or denied with why.
+
+        Raises:
+            CallError: When the command name or the arguments are malformed.
+        """
         cmd, args = call['cmd'], call['args']
         rule = command_name_problem(cmd)
         if rule:
@@ -298,6 +456,17 @@ class Gate:  # pylint: disable=too-many-instance-attributes,too-many-public-meth
         return job
 
     def _usable(self, found: Lookup) -> tuple[Any, Any]:
+        """Return the command and pack a lookup found, or deny the call with why there are none.
+
+        Args:
+            found: The lookup.
+
+        Returns:
+            The command and its pack.
+
+        Raises:
+            Denied: When the command is missing, its pack is refused, or it is broken.
+        """
         if found.status == 'missing':
             raise Denied(found.reason, hint=True)
         if found.status in ('refused', 'broken'):
@@ -306,10 +475,25 @@ class Gate:  # pylint: disable=too-many-instance-attributes,too-many-public-meth
         return found.command, found.meta
 
     def _run(self, job: Job, command: Any) -> None:
+        """Log a job as running and start it.
+
+        Args:
+            job: The job.
+            command: The command it runs.
+        """
         self.audit.try_write('running', job=job.state.id)
         self.runner.start(job, command)
 
     def _request_fields(self, state: JobState, manifest_hash: str) -> dict[str, Any]:
+        """Return the fields of the `requested` audit entry.
+
+        Args:
+            state: The new job's state.
+            manifest_hash: The hash of the command's manifest.
+
+        Returns:
+            The fields.
+        """
         fields: dict[str, Any] = {
             'job': state.id, 'token': state.token, 'request_key': state.request_key, 'cmd': state.cmd,
             'args': state.args, 'target': state.target_name, 'target_given': state.target, 'decision': state.decision,
@@ -325,6 +509,16 @@ class Gate:  # pylint: disable=too-many-instance-attributes,too-many-public-meth
         return fields
 
     def _deny(self, denial: Denied, found: Lookup, base: dict[str, Any]) -> Job:
+        """Record a denied call as a job, log it, and return it.
+
+        Args:
+            denial: Why the call is denied.
+            found: The lookup of the command.
+            base: The token, the call and its fingerprint.
+
+        Returns:
+            The denied job.
+        """
         call = base['call']
         now = self.clock()
         state = JobState(
@@ -344,7 +538,20 @@ class Gate:  # pylint: disable=too-many-instance-attributes,too-many-public-meth
     # The job tools
 
     async def wait_job(self, token: str, *, job_id: str, wait_s: float = 30, tail: int = 20) -> dict[str, Any]:
-        """Wait until the job ends or `wait_s` passes, then say where it stands."""
+        """Wait until the job ends or `wait_s` passes, then say where it stands.
+
+        Args:
+            token: The name of the token the call came with.
+            job_id: The job's ID.
+            wait_s: The most seconds to wait.
+            tail: How many of the last lines to add once it has ended.
+
+        Returns:
+            Where the job stands, with its last lines once it has ended.
+
+        Raises:
+            CallError: When the token has no such job.
+        """
         job = self._own('wait_job', token, job_id)
         if job.state.status in ACTIVE:
             await self._wait(job, wait_s)
@@ -352,7 +559,21 @@ class Gate:  # pylint: disable=too-many-instance-attributes,too-many-public-meth
 
     def read_output(self, token: str, *, job_id: str, cursor: int | None = None, max_lines: int | None = None,
                     tail: int | None = None) -> dict[str, Any]:
-        """Return a page of a job's output, or its last lines."""
+        """Return a page of a job's output, or its last lines.
+
+        Args:
+            token: The name of the token the call came with.
+            job_id: The job's ID.
+            cursor: The first line to return, counted from 1; None starts at the first.
+            max_lines: The most lines to return; None returns up to 100.
+            tail: How many of the last lines to return, in place of a page; None reads a page.
+
+        Returns:
+            The lines, the cursor to carry on from, and whether the output is done.
+
+        Raises:
+            CallError: When the token has no such job.
+        """
         job = self._own('read_output', token, job_id)
         done = job.state.status in FINAL
         if tail is not None:
@@ -361,24 +582,72 @@ class Gate:  # pylint: disable=too-many-instance-attributes,too-many-public-meth
 
     def search_output(self, token: str, *, job_id: str, pattern: str, ignore_case: bool = False,
                       max_matches: int = 100, cursor: int = 1) -> dict[str, Any]:
-        """Return the lines of a job's output holding a plain text."""
+        """Return the lines of a job's output holding a plain text.
+
+        Args:
+            token: The name of the token the call came with.
+            job_id: The job's ID.
+            pattern: The text to look for, as plain text.
+            ignore_case: Whether to match without regard to case.
+            max_matches: The most matching lines to return.
+            cursor: The first line to search, counted from 1.
+
+        Returns:
+            The matching lines, and the cursor to search on from.
+
+        Raises:
+            CallError: When the token has no such job.
+        """
         job = self._own('search_output', token, job_id)
         return search(job, head={}, pattern=pattern, ignore_case=ignore_case, max_matches=max_matches, cursor=cursor,
                       done=job.state.status in FINAL, clock=time.monotonic)
 
     async def cancel_job(self, token: str, *, job_id: str) -> dict[str, Any]:
-        """Stop a running job, or withdraw a waiting one, and answer with its final state."""
+        """Stop a running job, or withdraw a waiting one, and answer with its final state.
+
+        Args:
+            token: The name of the token the call came with.
+            job_id: The job's ID.
+
+        Returns:
+            The job's final state.
+
+        Raises:
+            CallError: When the token has no such job.
+        """
         job = self._own('cancel_job', token, job_id)
         return await self._cancel(job, BY_AGENT, sudo_user=None, from_gate=False)
 
     async def cancel_from_gate(self, job_id: str, sudo_user: str | None) -> dict[str, Any]:
-        """Stop or withdraw any job, as `shell-gate cancel` does."""
+        """Stop or withdraw any job, as `shell-gate cancel` does.
+
+        Args:
+            job_id: The job's ID.
+            sudo_user: The person who ran `shell-gate cancel` through `sudo`, for the audit log; None when no one did.
+
+        Returns:
+            The job's final state.
+
+        Raises:
+            CallError: When there is no such job.
+        """
         job = self.store.get(job_id)
         if job is None:
             raise CallError([f"no such job '{job_id}'"])
         return await self._cancel(job, FROM_GATE, sudo_user=sudo_user, from_gate=True)
 
     async def _cancel(self, job: Job, reason: str, *, sudo_user: str | None, from_gate: bool) -> dict[str, Any]:
+        """Stop a running job or withdraw a waiting one, and answer with its final state.
+
+        Args:
+            job: The job.
+            reason: Why it is stopped, kept as the reason it ended.
+            sudo_user: The person who ran `shell-gate cancel` through `sudo`; None when no one did.
+            from_gate: Whether `shell-gate cancel` asked, rather than the agent.
+
+        Returns:
+            The job's final state, marked `already_ended` when it had ended already.
+        """
         state = job.state
         if state.status in FINAL:
             return {**self._status(job, 0, lines=False), 'already_ended': True}
@@ -399,12 +668,27 @@ class Gate:  # pylint: disable=too-many-instance-attributes,too-many-public-meth
 
     @staticmethod
     def _server_user() -> str:
+        """Return the user the server runs as, which the audit log names for what the gate machine does.
+
+        Returns:
+            The user name.
+        """
         import pwd  # pylint: disable=import-outside-toplevel
         return pwd.getpwuid(os.getuid()).pw_name
 
     def list_jobs(self, token: str, *, statuses: list[str] | None = None, limit: int = 5,
                   since_m: int | None = None) -> dict[str, Any]:
-        """Return the token's jobs, newest first, one line each."""
+        """Return the token's jobs, newest first, one line each.
+
+        Args:
+            token: The name of the token the call came with.
+            statuses: Keep only the jobs in these states; None keeps every state.
+            limit: The most jobs to list.
+            since_m: Keep only the jobs requested in the last this many minutes; None keeps every one.
+
+        Returns:
+            The lines, and whether more jobs matched than `limit`.
+        """
         now = self.clock()
         jobs = [job for job in self.store.of_token(token)
                 if (statuses is None or job.state.status in statuses) and
@@ -414,7 +698,16 @@ class Gate:  # pylint: disable=too-many-instance-attributes,too-many-public-meth
 
     @staticmethod
     def job_line(job: Job, now: float, who: str) -> str:
-        """Return one line about a job."""
+        """Return one line about a job.
+
+        Args:
+            job: The job.
+            now: The time now, which says how long ago it was requested.
+            who: What the line shows after the time: the request key for the agent, the token name on the gate.
+
+        Returns:
+            The line: ID, status, command, target, age, `who` and arguments.
+        """
         state = job.state
         return '  '.join([state.id, state.status, state.cmd, state.target_name, ago(now - state.requested), who,
                           shown_args(state.args)])
@@ -422,7 +715,11 @@ class Gate:  # pylint: disable=too-many-instance-attributes,too-many-public-meth
     # Discovery
 
     def list_packs(self) -> dict[str, Any]:
-        """Return every installed pack, one line each."""
+        """Return every installed pack, one line each.
+
+        Returns:
+            The lines.
+        """
         lines = []
         for pack in list_packs(self.paths.commands):
             if pack.refused:
@@ -433,6 +730,14 @@ class Gate:  # pylint: disable=too-many-instance-attributes,too-many-public-meth
         return {'packs': '\n'.join(lines)}
 
     def _state_line(self, found: Lookup) -> str:
+        """Return one line about a command, with the state `run_command` would give it.
+
+        Args:
+            found: The lookup of the command.
+
+        Returns:
+            The line: name, state, and description or reason.
+        """
         config = self.config
         if found.status == 'refused':
             return f"{found.name}  refused  {found.reason.split(': ', 1)[-1]}"
@@ -447,7 +752,17 @@ class Gate:  # pylint: disable=too-many-instance-attributes,too-many-public-meth
         return f'{found.name}  {execution}  {found.command.description}'
 
     def list_commands(self, pack: str | None = None) -> dict[str, Any]:
-        """Return one pack's commands, or every command, one line each with the state `run_command` would give."""
+        """Return one pack's commands, or every command, one line each with the state `run_command` would give.
+
+        Args:
+            pack: The pack to list; None lists every pack.
+
+        Returns:
+            The lines.
+
+        Raises:
+            CallError: When the pack is not installed.
+        """
         packs = installed(self.paths.commands)
         if pack is not None and pack not in packs:
             raise self._error('list_commands', None, [f"pack: unknown pack '{pack}'; installed: {', '.join(packs)}"],
@@ -459,7 +774,17 @@ class Gate:  # pylint: disable=too-many-instance-attributes,too-many-public-meth
         return {'commands': '\n'.join(lines)}
 
     def describe_command(self, cmds: list[str]) -> dict[str, Any]:
-        """Describe up to 10 commands, with their targets and their exact schemas."""
+        """Describe up to 10 commands, with their targets and their exact schemas.
+
+        Args:
+            cmds: The command names, 1 to 10.
+
+        Returns:
+            Each command's description, targets and schema, or why it cannot run.
+
+        Raises:
+            CallError: When a name is not a command.
+        """
         config = self.config
         found_all = []
         for name in cmds:
@@ -493,20 +818,41 @@ class Gate:  # pylint: disable=too-many-instance-attributes,too-many-public-meth
     # Approvals
 
     async def _settle(self, job: Job) -> None:
+        """Edit the approval messages about a decided job, when a hub is attached.
+
+        Args:
+            job: The decided job.
+        """
         if self.settle_approval is not None:
             await self.settle_approval(job)
 
     def pending(self) -> list[Job]:
-        """Return every job waiting for approval."""
+        """Return every job waiting for approval.
+
+        Returns:
+            The jobs, oldest first.
+        """
         return sorted((job for job in self.store.load_all() if job.state.status == 'pending_approval'),
                       key=lambda job: job.state.requested)
 
     def active(self) -> list[Job]:
-        """Return every running and waiting job, of every token."""
+        """Return every running and waiting job, of every token.
+
+        Returns:
+            The jobs, oldest first.
+        """
         return sorted((job for job in self.store.load_all() if job.state.status in ACTIVE),
                       key=lambda job: job.state.requested)
 
     def _decided(self, state: JobState) -> str:
+        """Return why a job can no longer be decided.
+
+        Args:
+            state: The job's state.
+
+        Returns:
+            Who decided it and where, or how it ended.
+        """
         approval = state.approval or {}
         if state.status == 'expired':
             return 'already expired'
@@ -516,7 +862,23 @@ class Gate:  # pylint: disable=too-many-instance-attributes,too-many-public-meth
 
     async def decide(self, job_id: str, approve: bool, *, who: str, where: str, reason: str | None = None,
                      sudo_user: str | None = None) -> str:
-        """Approve or reject a waiting job, once; check the command again before an approved job runs."""
+        """Approve or reject a waiting job, once; check the command again before an approved job runs.
+
+        Args:
+            job_id: The job's ID.
+            approve: Whether to approve; else reject.
+            who: Who decided, for the audit log and the messages.
+            where: Where it was decided: a channel name, or the gate machine.
+            reason: Why the job was rejected, for the agent; None when no reason was given.
+            sudo_user: The person who ran the command through `sudo`; None when no one did.
+
+        Returns:
+            `approved`, `rejected`, an approval that will not run because the command changed, or why the job can no
+            longer be decided.
+
+        Raises:
+            CallError: When there is no such job.
+        """
         job = self.store.get(job_id)
         if job is None:
             raise CallError([f"no such job '{job_id}'"])

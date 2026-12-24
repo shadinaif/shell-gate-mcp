@@ -59,11 +59,30 @@ class Source:
 
 
 def _is_local(body: str) -> bool:
+    """Return whether a source names a local folder rather than a URL.
+
+    Args:
+        body: The source, without its `#<pack>`.
+
+    Returns:
+        True for a path: absolute, relative or from the home folder.
+    """
     return body.startswith(('/', './', '../', '~')) or body in ('.', '..')
 
 
 def parse_source(text: str, cwd: Path) -> Source:
-    """Read a pack's source, refusing anything but an HTTPS or SSH URL pinned to a tag or commit, or a local path."""
+    """Read a pack's source, refusing anything but an HTTPS or SSH URL pinned to a tag or commit, or a local path.
+
+    Args:
+        text: The source as given, with an optional `#<pack>` at its end.
+        cwd: The folder a relative local path is read from.
+
+    Returns:
+        The source: a git URL with its tag or commit, or a local folder, and the pack it names.
+
+    Raises:
+        PackAdminError: When the URL is neither HTTPS nor SSH, or is not pinned to a tag or a commit.
+    """
     body, hashed, pack = text.rpartition('#')
     if not hashed:
         body, pack = text, ''
@@ -84,6 +103,15 @@ def parse_source(text: str, cwd: Path) -> Source:
 
 
 def _git(*argv: str, cwd: Path | None = None) -> subprocess.CompletedProcess[bytes]:
+    """Run git with its risky features forced off and no prompt for a password.
+
+    Args:
+        *argv: The arguments after `git` and the forced options.
+        cwd: The folder git runs in; None uses the current one.
+
+    Returns:
+        The finished process, with its output; a failure is not raised.
+    """
     env = dict(os.environ, GIT_TERMINAL_PROMPT='0')
     return subprocess.run(['git', *GIT_SAFETY, *argv], cwd=cwd, capture_output=True, env=env, check=False)
 
@@ -92,7 +120,17 @@ class Git:
     """Git with its risky features forced off: only the one commit, its files written by the layer itself."""
 
     def remote_refs(self, url: str) -> dict[str, str]:
-        """Return a remote's tags and branches, each with its commit, tags peeled."""
+        """Return a remote's tags and branches, each with its commit, tags peeled.
+
+        Args:
+            url: The repository's URL.
+
+        Returns:
+            The commit of each ref, by its full name.
+
+        Raises:
+            PackAdminError: When git cannot reach the remote.
+        """
         done = _git('ls-remote', url)
         if done.returncode != 0:
             raise PackAdminError(f'git could not reach {url}: {done.stderr.decode(errors="replace").strip()}')
@@ -106,7 +144,19 @@ class Git:
         return refs
 
     def fetch(self, url: str, commit: str, dest: Path) -> bool:
-        """Write a commit's files into `dest`; return whether the server fetched the commit by its id."""
+        """Write a commit's files into `dest`; return whether the server fetched the commit by its id.
+
+        Args:
+            url: The repository's URL.
+            commit: The full commit ID.
+            dest: The folder to write the files into; it must not exist yet.
+
+        Returns:
+            True when the server fetched it by ID; False when its branches and tags had to be fetched.
+
+        Raises:
+            PackAdminError: When git cannot fetch the repository, or no tag or branch reaches the commit.
+        """
         with tempfile.TemporaryDirectory() as folder:
             repo = Path(folder) / 'repo.git'
             _git('init', '--bare', '-q', str(repo))
@@ -123,6 +173,13 @@ class Git:
 
     @staticmethod
     def _write_tree(repo: Path, commit: str, dest: Path) -> None:
+        """Write a commit's files and links into a folder from git's own objects, never through a checkout.
+
+        Args:
+            repo: The bare repository that holds the commit.
+            commit: The full commit ID.
+            dest: The folder to write the files into; it must not exist yet.
+        """
         listing = _git('ls-tree', '-r', '-z', '--full-tree', commit, cwd=repo).stdout
         dest.mkdir(parents=True)
         for entry in filter(None, listing.split(b'\0')):
@@ -141,7 +198,17 @@ class Git:
 
 
 def read_catalog(repo: Path) -> list[str]:
-    """Return the packs `pack-catalog.yaml` lists, refusing a missing or malformed catalog."""
+    """Return the packs `pack-catalog.yaml` lists, refusing a missing or malformed catalog.
+
+    Args:
+        repo: The fetched repository's files.
+
+    Returns:
+        The pack names, in the order listed.
+
+    Raises:
+        PackAdminError: When the catalog is missing, does not load, or lists a pack twice or one with no folder.
+    """
     path = repo / 'pack-catalog.yaml'
     if not path.is_file():
         raise PackAdminError("pack-catalog.yaml is missing at the repository's root")
@@ -168,6 +235,18 @@ def read_catalog(repo: Path) -> list[str]:
 
 
 def _pick(repo: Path, wanted: str | None) -> str:
+    """Return the pack to take from a repository, as `#<pack>` named it and its catalog lists.
+
+    Args:
+        repo: The fetched repository's files.
+        wanted: The pack `#<pack>` named; None when the source named none.
+
+    Returns:
+        The pack name.
+
+    Raises:
+        PackAdminError: When the source names no pack, or one the catalog does not list.
+    """
     listed = read_catalog(repo)
     if wanted is None:
         raise PackAdminError(f'name a pack with #<name>: this repository holds {" and ".join(listed)}')
@@ -177,6 +256,18 @@ def _pick(repo: Path, wanted: str | None) -> str:
 
 
 def _resolve(git: Any, source: Source) -> str:
+    """Return the commit a source's tag or full commit ID stands for, refusing branches and short IDs.
+
+    Args:
+        git: Runs git.
+        source: The git source.
+
+    Returns:
+        The full commit ID.
+
+    Raises:
+        PackAdminError: When the ref is a branch, a shortened commit ID, or neither a tag nor a commit.
+    """
     ref = str(source.ref)
     refs = git.remote_refs(source.url)
     if f'refs/tags/{ref}' in refs:
@@ -191,7 +282,12 @@ def _resolve(git: Any, source: Source) -> str:
 
 
 def _swap(staged: Path, target: Path) -> None:
-    """Put a staged pack in place in one step: exchanged with the old folder when there is one."""
+    """Put a staged pack in place in one step: exchanged with the old folder when there is one.
+
+    Args:
+        staged: The staged pack folder.
+        target: The pack's folder in `commands/`.
+    """
     if not target.exists():
         os.rename(staged, target)
         return
@@ -211,6 +307,14 @@ def _swap(staged: Path, target: Path) -> None:
 
 
 def _yaml(path: Path) -> Any:
+    """Read a YAML file, or return None when it cannot be read.
+
+    Args:
+        path: The file.
+
+    Returns:
+        The data, or None.
+    """
     try:
         return load_file(path)
     except (YamlError, OSError):
@@ -218,6 +322,14 @@ def _yaml(path: Path) -> Any:
 
 
 def _commands(folder: Path) -> dict[str, dict[str, Any]]:
+    """Return the manifest of each command in a pack, by command name.
+
+    Args:
+        folder: The pack folder.
+
+    Returns:
+        The manifests; one that does not load counts as empty.
+    """
     found: dict[str, dict[str, Any]] = {}
     for manifest in sorted(folder.rglob('command.yaml')):
         relative = manifest.parent.relative_to(folder)
@@ -229,6 +341,18 @@ def _commands(folder: Path) -> dict[str, dict[str, Any]]:
 
 
 def _line(sign: str, label: str, subject: str, detail: str = '', warn: bool = False) -> str:
+    """Return one line of the review.
+
+    Args:
+        sign: `+`, `-` or `~`, for added, removed or changed.
+        label: What changed.
+        subject: What it changed on.
+        detail: More about the change, shown after it.
+        warn: Whether to mark the line with `(!)`.
+
+    Returns:
+        The line.
+    """
     text = f'  {sign} {label:<14} {subject}'
     if detail:
         text += f'  {detail}'
@@ -236,12 +360,29 @@ def _line(sign: str, label: str, subject: str, detail: str = '', warn: bool = Fa
 
 
 def _files(folder: Path) -> dict[str, bytes]:
+    """Return every regular file of a pack, by its path from `commands/`, with its contents.
+
+    Args:
+        folder: The pack folder.
+
+    Returns:
+        The contents, by path; links are left out.
+    """
     return {path.relative_to(folder.parent).as_posix(): path.read_bytes()
             for path in sorted(folder.rglob('*')) if path.is_file() and not path.is_symlink()}
 
 
 def review_lines(old: Path | None, new: Path, config: Config) -> list[str]:
-    """Return what matters for safety in an install or update, with what the pack can reach."""
+    """Return what matters for safety in an install or update, with what the pack can reach.
+
+    Args:
+        old: The installed pack folder; None for an install.
+        new: The staged pack folder.
+        config: The instance's configuration.
+
+    Returns:
+        The lines, escaped for the terminal.
+    """
     name = new.name
     new_meta = _yaml(new / 'pack.yaml') or {}
     new_commands = _commands(new)
@@ -289,6 +430,16 @@ def review_lines(old: Path | None, new: Path, config: Config) -> list[str]:
 
 
 def _file_lines(old: Path, new: Path, commands: dict[str, dict[str, Any]]) -> list[str]:
+    """Return a line for each changed script, validator or helper, each with its role.
+
+    Args:
+        old: The installed pack folder.
+        new: The staged pack folder.
+        commands: The staged pack's command manifests, by command name.
+
+    Returns:
+        The lines.
+    """
     roles: dict[str, str] = {}
     for cmd, data in commands.items():
         folder = '/'.join(cmd.split('.'))
@@ -305,6 +456,15 @@ def _file_lines(old: Path, new: Path, commands: dict[str, dict[str, Any]]) -> li
 
 
 def _diff(old: Path | None, new: Path) -> list[str]:
+    """Return the whole diff of a pack, escaped for the terminal.
+
+    Args:
+        old: The installed pack folder; None for an install, which shows every file as added.
+        new: The staged pack folder.
+
+    Returns:
+        The lines of a unified diff; none when nothing changed.
+    """
     before = _files(old) if old is not None else {}
     after = _files(new)
     lines: list[str] = []
@@ -317,6 +477,15 @@ def _diff(old: Path | None, new: Path) -> list[str]:
 
 
 def _yes(answer: str, default: bool) -> bool:
+    """Return whether an answer says yes.
+
+    Args:
+        answer: The answer as typed.
+        default: What an empty answer means.
+
+    Returns:
+        True for `y` or `yes`, `default` for an empty answer, else False.
+    """
     answer = answer.strip().lower()
     return default if not answer else answer in ('y', 'yes')
 
@@ -325,13 +494,27 @@ class _Stage:
     """A staging folder beside `commands/`: the fetched repository, and `commands/` as it would be."""
 
     def __init__(self, paths: InstancePaths) -> None:
+        """Make the staging folder in the instance folder, next to `commands/`.
+
+        Args:
+            paths: The instance's paths.
+        """
         paths.base.mkdir(parents=True, exist_ok=True)
         self.root = Path(tempfile.mkdtemp(prefix='.staging-', dir=paths.base))
         self.repo = self.root / 'repo'
         self.commands = self.root / 'commands'
 
     def build(self, paths: InstancePaths, name: str, entry: dict[str, Any]) -> Path:
-        """Make `commands/` as it would be with the staged pack in place, and return the pack's folder."""
+        """Make `commands/` as it would be with the staged pack in place, and return the pack's folder.
+
+        Args:
+            paths: The instance's paths.
+            name: The pack name.
+            entry: The pack's new entry in `packs.lock`; its hash is added for a pack that is not local.
+
+        Returns:
+            The staged pack folder.
+        """
         if paths.commands.is_dir():
             shutil.copytree(paths.commands, self.commands, symlinks=True)
         else:
@@ -353,7 +536,20 @@ class _Stage:
 
 
 def _fetch(source: Source, stage: _Stage, git: Any, say: Say) -> tuple[str | None, bool]:
-    """Fetch a source into the stage; return the commit, if any, and whether the full fetch was used."""
+    """Fetch a source into the stage; return the commit, if any, and whether the full fetch was used.
+
+    Args:
+        source: The pack's source.
+        stage: The staging folder.
+        git: Runs git.
+        say: Prints one line for the person.
+
+    Returns:
+        The commit, or None for a local folder, and whether the full fetch was used.
+
+    Raises:
+        PackAdminError: When a local folder does not exist, or the git source cannot be resolved or fetched.
+    """
     if source.kind == 'local':
         assert source.path is not None
         if not source.path.is_dir():
@@ -370,6 +566,26 @@ def _fetch(source: Source, stage: _Stage, git: Any, say: Say) -> tuple[str | Non
 
 def _apply(paths: InstancePaths, config: Config, source: Source, *, updating: str | None, ask: Ask, say: Say,
            audit: AuditLog, git: Any, probe: Probe) -> bool:
+    """Fetch, check, review and, after a yes, put a pack in place; return whether it was.
+
+    Args:
+        paths: The instance's paths.
+        config: The instance's configuration.
+        source: The pack's source.
+        updating: The pack being updated; None for an install.
+        ask: Asks the person a question and returns the answer.
+        say: Prints one line for the person.
+        audit: The audit log.
+        git: Runs git.
+        probe: Reports on the machine for the startup checks.
+
+    Returns:
+        True when the pack was put in place; False when it fails a check or the person says no.
+
+    Raises:
+        PackAdminError: When an install names a pack already installed from elsewhere, or the source is refused, cannot
+            be fetched, or names a pack its catalog does not list.
+    """
     lock = _lock(paths)
     if not updating and source.pack in lock:
         held = lock[str(source.pack)]
@@ -425,6 +641,17 @@ def _apply(paths: InstancePaths, config: Config, source: Source, *, updating: st
 
 
 def _lock(paths: InstancePaths) -> dict[str, dict[str, Any]]:
+    """Return `packs.lock`, or refuse with its first problem.
+
+    Args:
+        paths: The instance's paths.
+
+    Returns:
+        The entries, by pack name.
+
+    Raises:
+        PackAdminError: When it does not load.
+    """
     try:
         return read_lock(paths.commands)
     except PackError as error:
@@ -433,7 +660,25 @@ def _lock(paths: InstancePaths) -> dict[str, dict[str, Any]]:
 
 def install(paths: InstancePaths, config: Config, text: str, *, ask: Ask, say: Say, audit: AuditLog,
             git: Any = None, cwd: Path | None = None, probe: Probe | None = None) -> bool:
-    """`shell-gate pack install`: fetch, check, review and, after a yes, install a pack."""
+    """`shell-gate pack install`: fetch, check, review and, after a yes, install a pack.
+
+    Args:
+        paths: The instance's paths.
+        config: The instance's configuration.
+        text: The source as given: a pinned URL or a local path, with an optional `#<pack>`.
+        ask: Asks the person a question and returns the answer.
+        say: Prints one line for the person.
+        audit: The audit log.
+        git: Runs git; None uses the real one, tests replace it.
+        cwd: The folder a relative local path is read from; None uses the current one.
+        probe: Reports on the machine for the startup checks; None uses the real one.
+
+    Returns:
+        True when the pack was installed.
+
+    Raises:
+        PackAdminError: When the source is refused, cannot be fetched, or names a pack its catalog does not list.
+    """
     try:
         source = parse_source(text, cwd or Path.cwd())
     except PackAdminError as error:
@@ -445,7 +690,26 @@ def install(paths: InstancePaths, config: Config, text: str, *, ask: Ask, say: S
 
 def update(paths: InstancePaths, config: Config, name: str, *, ref: str | None, ask: Ask, say: Say, audit: AuditLog,
            git: Any = None, probe: Probe | None = None) -> bool:
-    """`shell-gate pack update`: the same as an install, from the source `packs.lock` records."""
+    """`shell-gate pack update`: the same as an install, from the source `packs.lock` records.
+
+    Args:
+        paths: The instance's paths.
+        config: The instance's configuration.
+        name: The installed pack.
+        ref: The tag or commit to update to; None keeps the one `packs.lock` records.
+        ask: Asks the person a question and returns the answer.
+        say: Prints one line for the person.
+        audit: The audit log.
+        git: Runs git; None uses the real one, tests replace it.
+        probe: Reports on the machine for the startup checks; None uses the real one.
+
+    Returns:
+        True when the pack was updated.
+
+    Raises:
+        PackAdminError: When the pack is not installed, or the source is refused, cannot be fetched, or names a pack its
+            catalog does not list.
+    """
     entry = _lock(paths).get(name)
     if entry is None:
         raise PackAdminError(f'{name} is not installed')
@@ -460,7 +724,22 @@ def update(paths: InstancePaths, config: Config, name: str, *, ref: str | None, 
 
 
 def remove(paths: InstancePaths, config: Config, name: str, *, ask: Ask, say: Say, audit: AuditLog) -> bool:
-    """`shell-gate pack remove`: refuse while an override names the pack, else remove it and its entry together."""
+    """`shell-gate pack remove`: refuse while an override names the pack, else remove it and its entry together.
+
+    Args:
+        paths: The instance's paths.
+        config: The instance's configuration.
+        name: The installed pack.
+        ask: Asks the person a question and returns the answer.
+        say: Prints one line for the person.
+        audit: The audit log.
+
+    Returns:
+        True when the pack was removed; False when an override names it or the person says no.
+
+    Raises:
+        PackAdminError: When the pack is not installed.
+    """
     lock = _lock(paths)
     if name not in lock and not (paths.commands / name).exists():
         raise PackAdminError(f'{name} is not installed')
@@ -491,7 +770,14 @@ def remove(paths: InstancePaths, config: Config, name: str, *, ask: Ask, say: Sa
 
 
 def list_installed(paths: InstancePaths) -> list[str]:
-    """`shell-gate pack list`: each pack's name, version, source, tag or `local`, and whether it still matches."""
+    """`shell-gate pack list`: each pack's name, version, source, tag or `local`, and whether it still matches.
+
+    Args:
+        paths: The instance's paths.
+
+    Returns:
+        One line for each pack.
+    """
     lines = []
     for name, entry in sorted(_lock(paths).items()):
         if entry.get('local'):

@@ -33,17 +33,32 @@ CLEAN_UP_S = 86400.0
 
 
 def say(line: str) -> None:
-    """Print a line on the console."""
+    """Print a line on the console.
+
+    Args:
+        line: The line to print.
+    """
     print(line, flush=True)
 
 
 def complain(line: str) -> None:
-    """Print a line on the console's error stream."""
+    """Print a line on the console's error stream.
+
+    Args:
+        line: The line to print.
+    """
     print(line, file=sys.stderr, flush=True)
 
 
 def listen_shape(config: Config) -> dict[str, Any]:
-    """Return the parts of `listen` and `storage` a reload cannot change, to compare two configurations."""
+    """Return the parts of `listen` and `storage` a reload cannot change, to compare two configurations.
+
+    Args:
+        config: The configuration.
+
+    Returns:
+        The listen address, port, wait and TLS files, and the storage folder.
+    """
     listen = config.listen
     tls = None if listen.tls is None else [str(listen.tls.cert), str(listen.tls.key), listen.tls.warn_after_days]
     return {'listen': {'address': listen.address, 'port': listen.port, 'address_wait_min': listen.address_wait_min,
@@ -51,7 +66,15 @@ def listen_shape(config: Config) -> dict[str, Any]:
 
 
 def restart_needed(before: dict[str, Any], after: dict[str, Any]) -> str | None:
-    """Return the first change a reload refuses, naming it, or None."""
+    """Return the first change a reload refuses, naming it, or None.
+
+    Args:
+        before: The running configuration, as `listen_shape` returns it.
+        after: The new configuration, as `listen_shape` returns it.
+
+    Returns:
+        The refusal, or None when a reload can apply the change.
+    """
     for key in ('address', 'port', 'address_wait_min', 'tls'):
         if before['listen'].get(key) != after['listen'].get(key):
             return f'listen.{key} changed; a change to listen takes a restart'
@@ -61,7 +84,15 @@ def restart_needed(before: dict[str, Any], after: dict[str, Any]) -> str | None:
 
 
 def build_adapter(name: str, channel: Any) -> Adapter:
-    """Return the adapter for a configured channel."""
+    """Return the adapter for a configured channel.
+
+    Args:
+        name: The channel kind, `telegram` or `slack`.
+        channel: The channel's settings from `config.yaml`.
+
+    Returns:
+        The adapter, not yet started.
+    """
     if name == 'telegram':
         from shell_gate.telegram import Telegram  # pylint: disable=import-outside-toplevel
         assert isinstance(channel, TelegramChannel)
@@ -80,7 +111,11 @@ class _Server(uvicorn.Server):
 
     @contextlib.contextmanager
     def capture_signals(self) -> Iterator[None]:
-        """Leave the signals to the layer."""
+        """Leave the signals to the layer.
+
+        Yields:
+            Nothing: the server installs no signal handler of its own.
+        """
         yield
 
 
@@ -88,6 +123,13 @@ class Instance:  # pylint: disable=too-many-instance-attributes
     """One running server: the gate, its runner, its channels, its control socket and its HTTP front."""
 
     def __init__(self, paths: InstancePaths, config: Config, audit: AuditLog) -> None:
+        """Build the gate, its runner and its hub; nothing runs until the server starts.
+
+        Args:
+            paths: The instance's paths.
+            config: The configuration every startup check passed.
+            audit: The instance's audit log.
+        """
         self.paths = paths
         self.audit = audit
         storage = config.storage.dir
@@ -112,7 +154,11 @@ class Instance:  # pylint: disable=too-many-instance-attributes
         self.uvicorn: uvicorn.Server | None = None
 
     async def apply_channels(self, config: Config) -> None:
-        """Start, keep or stop each channel so they match a configuration."""
+        """Start, keep or stop each channel so they match a configuration.
+
+        Args:
+            config: The configuration whose channels should run.
+        """
         current: dict[str, Adapter] = {}
         for name, channel in config.approvals.channels.items():
             fresh = build_adapter(name, channel)
@@ -134,7 +180,14 @@ class Instance:  # pylint: disable=too-many-instance-attributes
         self.adapters = current
 
     async def handle(self, request: dict[str, Any]) -> dict[str, Any]:
-        """Answer a command from the gate machine."""
+        """Answer a command from the gate machine.
+
+        Args:
+            request: The request read from `control.sock`, whose `op` names what to do.
+
+        Returns:
+            The answer; an `error` field says why the request was refused.
+        """
         op = request.get('op')
         sudo_user = request.get('sudo_user')
         me = pwd.getpwuid(os.getuid()).pw_name
@@ -174,7 +227,11 @@ class Instance:  # pylint: disable=too-many-instance-attributes
         return {'error': f'unknown request {op!r}'}
 
     async def whoami_start(self) -> dict[str, Any]:
-        """Start a pairing for `whoami` through the running Telegram channel."""
+        """Start a pairing for `whoami` through the running Telegram channel.
+
+        Returns:
+            The code and the two links that send it, or an error when Telegram is not configured.
+        """
         adapter = self.adapters.get('telegram')
         if adapter is None:
             return {'error': 'no telegram channel'}
@@ -185,7 +242,15 @@ class Instance:  # pylint: disable=too-many-instance-attributes
                                         f"https://t.me/{me['username']}?startgroup={plain}"]}
 
     async def reload(self, copy: Path, sudo_user: str | None) -> dict[str, Any]:
-        """Load the copy `shell-gate reload` checked and wrote, and apply it, or refuse and change nothing."""
+        """Load the copy `shell-gate reload` checked and wrote, and apply it, or refuse and change nothing.
+
+        Args:
+            copy: The checked copy of the configuration.
+            sudo_user: The person who ran `shell-gate reload` through `sudo`, for the audit log; None when no one did.
+
+        Returns:
+            The warnings of the checks when it was applied, or an error saying why nothing changed.
+        """
         try:
             raw = copy.read_bytes()
             config = parse_config(raw, self.paths)
@@ -232,7 +297,11 @@ class Instance:  # pylint: disable=too-many-instance-attributes
         self.audit.try_write('cleanup', removed=removed)
 
     async def run(self) -> int:
-        """Start everything, serve until stopped, then close every channel, leaving every job running."""
+        """Start everything, serve until stopped, then close every channel, leaving every job running.
+
+        Returns:
+            0 after a stop, 1 when the server could not start listening.
+        """
         config = self.gate.config
         listen = config.listen
         try:
@@ -279,7 +348,14 @@ class Instance:  # pylint: disable=too-many-instance-attributes
 
 
 def lock_storage(folder: Path) -> IO[str] | None:
-    """Hold the storage folder's lock for as long as the server runs; None when another server holds it."""
+    """Hold the storage folder's lock for as long as the server runs; None when another server holds it.
+
+    Args:
+        folder: The storage folder.
+
+    Returns:
+        The open lock file, to keep open, or None when another server holds the lock.
+    """
     handle = (folder / 'server.lock').open('w')
     try:
         fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -290,7 +366,16 @@ def lock_storage(folder: Path) -> IO[str] | None:
 
 
 async def serve(paths: InstancePaths, probe: Probe | None = None) -> int:
-    """Run every startup check, wait for the address when it is the only thing missing, then serve."""
+    """Run every startup check, wait for the address when it is the only thing missing, then serve.
+
+    Args:
+        paths: The instance's paths.
+        probe: Reports on the machine for the startup checks; None uses the real one.
+
+    Returns:
+        The exit code: the server's own, or 1 when the configuration cannot be read, a startup check or the wait
+        fails, or another server holds the storage folder.
+    """
     probe = probe or SystemProbe()
     try:
         raw = paths.config.read_bytes()
@@ -302,6 +387,11 @@ async def serve(paths: InstancePaths, probe: Probe | None = None) -> int:
         audit = AuditLog(config.storage.dir / 'audit.log')
 
         def tell(line: str) -> None:
+            """Print a line about the wait and write it to the audit log.
+
+            Args:
+                line: The line.
+            """
             say(line)
             audit.try_write('waiting', text=line)
 

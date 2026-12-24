@@ -64,6 +64,20 @@ class Runner:  # pylint: disable=too-many-instance-attributes
                  audit: AuditLog, clock: Callable[[], float] = time.time,
                  sleep: Callable[[float], Awaitable[None]] = asyncio.sleep, systemd_scope: bool | None = None,
                  reconnect_s: float = 30.0) -> None:
+        """Set up the runner; no job runs until `start` or `resume`.
+
+        Args:
+            store: The job store.
+            config: Returns the configuration now, so a reload applies to the next channel.
+            paths: The instance's paths, which place the keys and `known_hosts`.
+            launcher: Opens channels; tests replace it.
+            audit: The audit log.
+            clock: Returns the time jobs are timed by; tests replace it.
+            sleep: Waits between two reconnects; tests replace it.
+            systemd_scope: Whether `self` channels start in a systemd scope of their own; None finds out from how the
+                server runs.
+            reconnect_s: Seconds between two tries to reach a target again after a channel broke.
+        """
         self.store = store
         self.config = config
         self.paths = paths
@@ -80,7 +94,14 @@ class Runner:  # pylint: disable=too-many-instance-attributes
         self.cleaning: set[str] = set()
 
     def ended(self, job_id: str) -> asyncio.Event:
-        """Return the event set once a job reaches a final state."""
+        """Return the event set once a job reaches a final state.
+
+        Args:
+            job_id: The job's ID.
+
+        Returns:
+            The job's event, already set when it has ended.
+        """
         event = self.events.setdefault(job_id, asyncio.Event())
         job = self.store.get(job_id)
         if job is not None and job.state.status in FINAL:
@@ -88,15 +109,42 @@ class Runner:  # pylint: disable=too-many-instance-attributes
         return event
 
     def _target(self, name: str) -> Target | None:
+        """Return a target from the configuration now, or None once it was removed.
+
+        Args:
+            name: The target name.
+
+        Returns:
+            The target, or None when the configuration has no such target.
+        """
         return self.config().targets.get(name)
 
     def job_dir(self, target_name: str) -> str | None:
-        """Return the `job_dir` a target sets, or None for its default."""
+        """Return the `job_dir` a target sets, or None for its default.
+
+        Args:
+            target_name: The target name.
+
+        Returns:
+            `job_dir` as written, or None.
+        """
         target = self._target(target_name)
         return target.job_dir if target is not None else None
 
     def argv(self, target_name: str, call: WrapperCall, key: Path | None = None) -> list[str]:
-        """Return the command that opens a channel to a target for one wrapper call."""
+        """Return the command that opens a channel to a target for one wrapper call.
+
+        Args:
+            target_name: The target name.
+            call: The wrapper call the channel carries.
+            key: The key to log in with; None uses the target's own.
+
+        Returns:
+            The `ssh` command for an SSH target, the local command for a `self` one.
+
+        Raises:
+            LookupError: When the configuration has no such target.
+        """
         target = self._target(target_name)
         if target is None:
             raise LookupError(f'unknown target {target_name}')
@@ -108,19 +156,45 @@ class Runner:  # pylint: disable=too-many-instance-attributes
         return self_argv(target, line, own_user=self.own_user, home=home, systemd_scope=self.scope)
 
     async def open(self, target_name: str, call: WrapperCall, key: Path | None = None) -> Proc:
-        """Open a channel to a target for one wrapper call."""
+        """Open a channel to a target for one wrapper call.
+
+        Args:
+            target_name: The target name.
+            call: The wrapper call the channel carries.
+            key: The key to log in with; None uses the target's own.
+
+        Returns:
+            The channel.
+
+        Raises:
+            LookupError: When the configuration has no such target.
+            OSError: When it cannot be started.
+        """
         target = self._target(target_name)
         new_session = target is not None and target.protocol == 'self'
         return await self.launcher(self.argv(target_name, call, key), call.stdin(), new_session=new_session)
 
     def _spawn(self, coroutine: Awaitable[Any]) -> asyncio.Task[Any]:
+        """Run a coroutine in the background, keeping its task until it ends.
+
+        Args:
+            coroutine: The coroutine.
+
+        Returns:
+            The task.
+        """
         task = asyncio.ensure_future(coroutine)
         self.background.add(task)
         task.add_done_callback(self.background.discard)
         return task
 
     def start(self, job: Job, command: Command) -> None:
-        """Start a job on its target and follow it until it ends."""
+        """Start a job on its target and follow it until it ends.
+
+        Args:
+            job: The approved job.
+            command: The command it runs.
+        """
         state = job.state
         state.status = 'running'
         state.started = state.started or self.clock()
@@ -134,7 +208,11 @@ class Runner:  # pylint: disable=too-many-instance-attributes
         follow.task = self._spawn(self._guarded(job, call))
 
     def resume(self, job: Job) -> None:
-        """Follow a job found running at startup, from where it stopped."""
+        """Follow a job found running at startup, from where it stopped.
+
+        Args:
+            job: The running job.
+        """
         follow = self.follows.setdefault(job.state.id, _Follow())
         held = job.state.extra.get('held')
         if held:
@@ -145,6 +223,12 @@ class Runner:  # pylint: disable=too-many-instance-attributes
             self._spawn(self.stop(job, job.state.stopping))
 
     async def _guarded(self, job: Job, call: WrapperCall | None) -> None:
+        """Follow a job, failing it with the error when following it breaks.
+
+        Args:
+            job: The job.
+            call: The wrapper call that starts it; None for a job resumed at startup.
+        """
         try:
             await self._follow(job, call)
         except Exception as error:  # pylint: disable=broad-exception-caught
@@ -152,9 +236,23 @@ class Runner:  # pylint: disable=too-many-instance-attributes
                 self.finish(job, 'failed', reason=f'the layer could not follow the job: {error}')
 
     def _final(self, job: Job) -> bool:
+        """Return whether a job is in a final state.
+
+        Args:
+            job: The job.
+
+        Returns:
+            True when it has ended.
+        """
         return job.state.status in FINAL
 
     async def _follow(self, job: Job, call: WrapperCall | None) -> None:
+        """Follow a job until it ends, reaching its target again each time a channel breaks.
+
+        Args:
+            job: The job.
+            call: The wrapper call that starts it; None for a job resumed at startup.
+        """
         if call is not None:
             outcome = await self._channel(job, call)
             if outcome.kind == 'unreachable':
@@ -173,6 +271,12 @@ class Runner:  # pylint: disable=too-many-instance-attributes
             return
 
     def _finish_frame(self, job: Job, outcome: Outcome) -> None:
+        """End a job from the frame that ended its channel: no Bash 5, a failure, or an exit.
+
+        Args:
+            job: The job.
+            outcome: The channel's outcome, which holds the frame.
+        """
         frame = outcome.frame
         assert frame is not None
         if frame.kind == 'NOBASH5':
@@ -188,7 +292,12 @@ class Runner:  # pylint: disable=too-many-instance-attributes
             self.finish(job, 'lost', reason=MOVED)
 
     async def _gone(self, job: Job, frame: Frame | None) -> None:
-        """Handle a keeper reported gone: the job never ran, is lost, or has its group stopped at the deadline."""
+        """Handle a keeper reported gone: the job never ran, is lost, or has its group stopped at the deadline.
+
+        Args:
+            job: The job.
+            frame: The `GONE` frame, whose fields say whether the job ran.
+        """
         assert frame is not None
         if job.state.stopping:
             await self.ended(job.state.id).wait()
@@ -220,9 +329,25 @@ class Runner:  # pylint: disable=too-many-instance-attributes
             self.finish(job, 'timed_out', kill_confirmed=result.confirmed, reason=reason)
 
     def _deadline(self, job: Job) -> float:
+        """Return when a job's timeout runs out, from when it started or else was requested.
+
+        Args:
+            job: The job.
+
+        Returns:
+            The time, in seconds since the epoch.
+        """
         return (job.state.started or job.state.requested) + job.state.timeout_s
 
     async def _reconnect(self, job: Job) -> Outcome:
+        """Reach the target of a running job again until a channel opens, and return its outcome.
+
+        Args:
+            job: The job.
+
+        Returns:
+            The outcome of the channel that opened, or an end once the job is final.
+        """
         state = job.state
         state.reconnecting = True
         job.save()
@@ -250,7 +375,16 @@ class Runner:  # pylint: disable=too-many-instance-attributes
                 return Outcome('ended')
 
     async def _channel(self, job: Job, call: WrapperCall) -> Outcome:
-        """Open one channel for a job and follow its frames until it ends."""
+        """Open one channel for a job and follow its frames until it ends.
+
+        Args:
+            job: The job.
+            call: The wrapper call the channel carries.
+
+        Returns:
+            How the channel ended: with a final frame, `GONE`, the job already final, broken after the wrapper spoke, or
+            the target unreachable.
+        """
         state = job.state
         follow = self.follows.setdefault(state.id, _Follow())
         try:
@@ -285,6 +419,12 @@ class Runner:  # pylint: disable=too-many-instance-attributes
         return Outcome('broken' if hello else 'unreachable', words=words, hello=hello)
 
     def _started(self, job: Job, frame: Frame) -> None:
+        """Record the keeper and the process group a `STARTED` frame names.
+
+        Args:
+            job: The job.
+            frame: The `STARTED` frame.
+        """
         state = job.state
         keeper, keeper_start, group, group_start, boot = (frame.fields + [''] * 5)[:5]
         state.keeper = [int(keeper), keeper_start]
@@ -294,6 +434,13 @@ class Runner:  # pylint: disable=too-many-instance-attributes
         job.save()
 
     def _data(self, job: Job, follow: _Follow, data: bytes) -> None:
+        """Add the lines new output completes, and keep what is held back for the next channel.
+
+        Args:
+            job: The job.
+            follow: What the runner follows the job with, which holds the output assembler.
+            data: The bytes of a `D` frame.
+        """
         state = job.state
         job.append_lines(follow.assembler.feed(data))
         state.offset += len(data)
@@ -305,6 +452,13 @@ class Runner:  # pylint: disable=too-many-instance-attributes
         job.save()
 
     def _exit(self, job: Job, record: ExitRecord, confirmed: bool | None = None) -> None:
+        """End a job from its exit record.
+
+        Args:
+            job: The job.
+            record: The exit record.
+            confirmed: Whether the kill is known to have worked, in place of the record's own word; None keeps it.
+        """
         state = job.state
         kill_confirmed = record.kill_confirmed if confirmed is None else confirmed
         if state.stopping or record.how == 'stopped':
@@ -323,7 +477,16 @@ class Runner:  # pylint: disable=too-many-instance-attributes
 
     def finish(self, job: Job, status: str, *, exit_code: int | None = None, signal: str | None = None,
                kill_confirmed: bool | None = None, reason: str = '') -> None:
-        """Put a job in its final state, log it, and wake everyone waiting for it."""
+        """Put a job in its final state, log it, and wake everyone waiting for it.
+
+        Args:
+            job: The job.
+            status: The final status.
+            exit_code: The command's exit code, when it exited.
+            signal: The signal that ended the command, when one did.
+            kill_confirmed: Whether the command is known to be gone after a kill; None when nothing was killed.
+            reason: Why the job ended this way; an empty reason keeps the one already set.
+        """
         if job.state.status in FINAL:
             return
         job.state.extra.pop('held', None)
@@ -339,7 +502,11 @@ class Runner:  # pylint: disable=too-many-instance-attributes
                 follow.channel.kill()
 
     async def _clean(self, job: Job) -> None:
-        """Remove a job's folder on its target, or mark it to be removed the next time the target is reached."""
+        """Remove a job's folder on its target, or mark it to be removed the next time the target is reached.
+
+        Args:
+            job: The ended job.
+        """
         state = job.state
         self.cleaning.add(state.id)
         try:
@@ -355,7 +522,11 @@ class Runner:  # pylint: disable=too-many-instance-attributes
         job.save()
 
     def _sweep(self, target: str) -> None:
-        """Clean up the folders jobs left behind on a target, now that it is reached."""
+        """Clean up the folders jobs left behind on a target, now that it is reached.
+
+        Args:
+            target: The target name.
+        """
         for job in self.store.load_all():
             state = job.state
             if (state.left_on_target and state.target_name == target and state.status in FINAL and
@@ -363,6 +534,15 @@ class Runner:  # pylint: disable=too-many-instance-attributes
                 self._spawn(self._clean(job))
 
     async def _stopper(self, job: Job, reason: str) -> Stop:
+        """Open a second channel that asks a job's keeper to stop it, and return how it went.
+
+        Args:
+            job: The job.
+            reason: Why the job is stopped.
+
+        Returns:
+            Whether the keeper stopped the job, why not when it did not, and the exit record it sent.
+        """
         state = job.state
         call = WrapperCall(mode='stop', job_id=state.id, job_dir=self.job_dir(state.target_name), reason=reason)
         if self._target(state.target_name) is None:
@@ -390,7 +570,12 @@ class Runner:  # pylint: disable=too-many-instance-attributes
         return result
 
     async def stop(self, job: Job, reason: str) -> None:
-        """Stop a running job through its keeper over a second channel, recording the stop first."""
+        """Stop a running job through its keeper over a second channel, recording the stop first.
+
+        Args:
+            job: The running job.
+            reason: Why it is stopped, kept as the reason it ended.
+        """
         state = job.state
         if state.status != 'running':
             return

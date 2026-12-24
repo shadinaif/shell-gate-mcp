@@ -16,25 +16,65 @@ class LineSource(Protocol):
         """Return how many lines there are."""
 
     def read_lines(self, start: int, count: int) -> list[tuple[str, str]]:
-        """Return lines from `start`, numbered from 1."""
+        """Return lines from `start`, numbered from 1.
+
+        Args:
+            start: The first line to return, counted from 1.
+            count: The most lines to return.
+
+        Returns:
+            The lines, each as its stream and its text.
+        """
 
 
 def dumps(answer: dict[str, Any]) -> str:
-    """Return an answer as compact JSON, text beyond ASCII sent as it is."""
+    """Return an answer as compact JSON, text beyond ASCII sent as it is.
+
+    Args:
+        answer: The answer.
+
+    Returns:
+        The JSON text.
+    """
     return json.dumps(answer, separators=(',', ':'), ensure_ascii=False)
 
 
 def size(answer: dict[str, Any]) -> int:
-    """Return the size of an answer as it is sent."""
+    """Return the size of an answer as it is sent.
+
+    Args:
+        answer: The answer.
+
+    Returns:
+        The size in bytes, as UTF-8.
+    """
     return len(dumps(answer).encode('utf-8'))
 
 
 def _escaped(text: str) -> int:
+    """Return how many bytes a text takes inside a JSON string.
+
+    Args:
+        text: The text.
+
+    Returns:
+        The size in bytes, as UTF-8, without the quotes.
+    """
     return len(json.dumps(text, ensure_ascii=False).encode('utf-8')) - 2
 
 
 def format_line(number: int, stream: str, text: str, cut: bool = True) -> str:
-    """Return one output line as answers show it: its number, ` ` or `!`, and the line, cut at 4 KB."""
+    """Return one output line as answers show it: its number, ` ` or `!`, and the line, cut at 4 KB.
+
+    Args:
+        number: The line's number.
+        stream: The stream it came from: `o` for stdout, `e` for stderr, shown as `!`.
+        text: The line.
+        cut: Whether to cut a line longer than 4 KB.
+
+    Returns:
+        The line, as `<number><mark> <text>`.
+    """
     mark = '!' if stream == 'e' else ' '
     data = text.encode('utf-8')
     if cut and len(data) > LINE_CUT:
@@ -43,13 +83,40 @@ def format_line(number: int, stream: str, text: str, cut: bool = True) -> str:
 
 
 def _end(last: int | None) -> str:
+    """Return the marker that ends a block of lines.
+
+    Args:
+        last: The number of the last line in the block; None when the block has none.
+
+    Returns:
+        `[end: line N]`, or `[end: no lines]`.
+    """
     return f'[end: line {last}]' if last is not None else '[end: no lines]'
 
 
 def _fit(head: dict[str, Any], key: str, numbered: list[tuple[int, str]], tail: dict[str, Any],
          keep_last: bool) -> tuple[list[tuple[int, str]], bool]:
-    """Return as many lines as fit in 32 KB, from the start or from the end, and whether any were left out."""
+    """Return as many lines as fit in 32 KB, from the start or from the end, and whether any were left out.
+
+    Args:
+        head: The fields that come before the lines in the answer.
+        key: The field the lines go in.
+        numbered: The lines to choose from, each with its number, in order.
+        tail: The fields that come after the lines in the answer.
+        keep_last: Whether to keep the last lines rather than the first.
+
+    Returns:
+        The lines chosen, in order, and whether any were left out.
+    """
     def build(chosen: list[tuple[int, str]]) -> dict[str, Any]:
+        """Return the answer with the chosen lines in it.
+
+        Args:
+            chosen: The lines, each with its number.
+
+        Returns:
+            The answer.
+        """
         block = '\n'.join([line for _, line in chosen] + [_end(chosen[-1][0] if chosen else None)])
         return {**head, key: block, **tail}
 
@@ -68,11 +135,31 @@ def _fit(head: dict[str, Any], key: str, numbered: list[tuple[int, str]], tail: 
 
 
 def _block(chosen: list[tuple[int, str]]) -> str:
+    """Return lines as one block of text, with the marker that ends it.
+
+    Args:
+        chosen: The lines, each with its number.
+
+    Returns:
+        The lines, one on each line, then the marker.
+    """
     return '\n'.join([line for _, line in chosen] + [_end(chosen[-1][0] if chosen else None)])
 
 
 def read_page(src: LineSource, *, head: dict[str, Any], cursor: int, max_lines: int, done: bool) -> dict[str, Any]:
-    """Return the lines from `cursor` on, at most `max_lines`, within 32 KB, and where to carry on."""
+    """Return the lines from `cursor` on, at most `max_lines`, within 32 KB, and where to carry on.
+
+    Args:
+        src: The job's output.
+        head: The fields that come before the lines in the answer.
+        cursor: The first line to return, counted from 1.
+        max_lines: The most lines to return.
+        done: Whether the job has ended, so no line will follow.
+
+    Returns:
+        The answer: the lines as `text`, the `cursor` to carry on from, whether the output is `done`, and whether lines
+        were left out to fit. A single line too long to send is named, not sent.
+    """
     rows = src.read_lines(cursor, max_lines)
     tail = {'cursor': 0, 'done': False, 'truncated': False}
     if max_lines == 1 and rows:
@@ -97,6 +184,15 @@ def read_page(src: LineSource, *, head: dict[str, Any], cursor: int, max_lines: 
 
 
 def _last(src: LineSource, tail: int) -> list[tuple[int, str]]:
+    """Return the last lines of the output, formatted, each with its number.
+
+    Args:
+        src: The job's output.
+        tail: How many lines.
+
+    Returns:
+        The lines; none when `tail` is 0 or there is no output.
+    """
     total = src.lines
     start = max(1, total - tail + 1)
     rows = src.read_lines(start, total - start + 1) if tail > 0 and total else []
@@ -104,7 +200,17 @@ def _last(src: LineSource, tail: int) -> list[tuple[int, str]]:
 
 
 def read_tail(src: LineSource, *, head: dict[str, Any], tail: int, done: bool) -> dict[str, Any]:
-    """Return the last `tail` lines that fit, with the cursor after the output's last line."""
+    """Return the last `tail` lines that fit, with the cursor after the output's last line.
+
+    Args:
+        src: The job's output.
+        head: The fields that come before the lines in the answer.
+        tail: How many of the last lines to return.
+        done: Whether the job has ended, so no line will follow.
+
+    Returns:
+        The answer: the lines as `text`, the `cursor`, `done`, and whether lines were left out.
+    """
     numbered = _last(src, tail)
     rest = {'cursor': src.lines + 1, 'done': done, 'truncated': False}
     chosen, truncated = _fit(head, 'text', numbered, rest, keep_last=True)
@@ -112,7 +218,16 @@ def read_tail(src: LineSource, *, head: dict[str, Any], tail: int, done: bool) -
 
 
 def tail_block(src: LineSource, *, head: dict[str, Any], tail: int) -> dict[str, Any]:
-    """Return a final state with its last lines, as `wait_job` and `run_command` give it; none for `tail=0`."""
+    """Return a final state with its last lines, as `wait_job` and `run_command` give it; none for `tail=0`.
+
+    Args:
+        src: The job's output.
+        head: The job's final state, which the lines are added to.
+        tail: How many of the last lines to add.
+
+    Returns:
+        The final state, with the lines as `tail` and whether lines were left out to fit.
+    """
     if tail <= 0:
         return dict(head)
     numbered = _last(src, tail)
@@ -122,7 +237,23 @@ def tail_block(src: LineSource, *, head: dict[str, Any], tail: int) -> dict[str,
 
 def search(src: LineSource, *, head: dict[str, Any], pattern: str, ignore_case: bool, max_matches: int, cursor: int,
            done: bool, clock: Callable[[], float], limit_s: float = 25.0) -> dict[str, Any]:
-    """Return the lines from `cursor` on holding `pattern` as plain text, and the cursor to search on from."""
+    """Return the lines from `cursor` on holding `pattern` as plain text, and the cursor to search on from.
+
+    Args:
+        src: The job's output.
+        head: The fields that come before the matches in the answer.
+        pattern: The text to look for, as plain text.
+        ignore_case: Whether to match without regard to case.
+        max_matches: The most matching lines to return.
+        cursor: The first line to search, counted from 1.
+        done: Whether the job has ended, so no line will follow.
+        clock: Returns the time the search is timed by; tests replace it.
+        limit_s: Seconds the search may take; it then stops and returns the cursor to carry on from.
+
+    Returns:
+        The answer: the matching lines as `matches`, the `cursor` to search on from, and whether the search stopped
+        before the end.
+    """
     del done
     wanted = pattern.casefold() if ignore_case else pattern
     started = clock()

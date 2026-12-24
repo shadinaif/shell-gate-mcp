@@ -20,7 +20,14 @@ class NotRunning(Exception):
 
 
 def peer_uid(sock: Any) -> int:
-    """Return the user the connecting process runs as, as the operating system reports it."""
+    """Return the user the connecting process runs as, as the operating system reports it.
+
+    Args:
+        sock: The connected Unix socket.
+
+    Returns:
+        The user ID of the process on the other end.
+    """
     if sys.platform.startswith('linux'):
         data = sock.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize('3i'))
         return int(struct.unpack('3i', data)[1])
@@ -33,6 +40,14 @@ class ControlServer:
 
     def __init__(self, path: Path, handler: Handler, *, audit: AuditLog,
                  peer_uid: Callable[[Any], int] = peer_uid) -> None:  # pylint: disable=redefined-outer-name
+        """Set up the server; nothing listens until `start`.
+
+        Args:
+            path: Where the socket is made, `control.sock` in the instance folder.
+            handler: Answers one request, a JSON object, with one JSON object.
+            audit: The audit log, which records refused connections.
+            peer_uid: Returns the user a connected socket belongs to; tests replace it.
+        """
         self.path = path
         self.handler = handler
         self.audit = audit
@@ -50,6 +65,12 @@ class ControlServer:
         self.path.chmod(0o600)
 
     async def _serve(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        """Answer one connection: one request line in, one answer line out.
+
+        Args:
+            reader: Reads the request from the connection.
+            writer: Writes the answer to the connection, and closes it.
+        """
         try:
             uid = self.peer_uid(writer.get_extra_info('socket'))
             if uid != os.getuid():
@@ -84,7 +105,19 @@ class ControlServer:
 
 
 def send(path: Path, request: dict[str, Any], timeout: float | None = None) -> dict[str, Any]:
-    """Send one request to the running server and return its answer."""
+    """Send one request to the running server and return its answer.
+
+    Args:
+        path: The running server's socket.
+        request: The request to send.
+        timeout: Seconds to wait for the answer; None waits as long as it takes.
+
+    Returns:
+        The server's answer.
+
+    Raises:
+        NotRunning: When no server listens on the socket, or it closed the connection without answering.
+    """
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as conn:
         conn.settimeout(timeout)
         try:

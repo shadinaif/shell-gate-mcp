@@ -21,12 +21,23 @@ class Refused(Exception):
 
 
 def say(line: str) -> None:
-    """Print a line."""
+    """Print a line.
+
+    Args:
+        line: The line to print.
+    """
     print(line, flush=True)
 
 
 def ask(question: str) -> str:
-    """Ask the person a question and return the answer."""
+    """Ask the person a question and return the answer.
+
+    Args:
+        question: The question, printed before the answer is read.
+
+    Returns:
+        The answer, or an empty one when stdin has ended.
+    """
     try:
         return input(question)
     except EOFError:
@@ -34,7 +45,11 @@ def ask(question: str) -> str:
 
 
 def parser() -> argparse.ArgumentParser:
-    """Return the command line's parser."""
+    """Return the command line's parser.
+
+    Returns:
+        The parser.
+    """
     root = argparse.ArgumentParser(prog='shell-gate', description='A gate, not a shell, for an AI agent.')
     root.add_argument('--config', help='the configuration file of the instance; the default one when left out')
     sub = root.add_subparsers(dest='command', required=True)
@@ -84,6 +99,17 @@ def parser() -> argparse.ArgumentParser:
 
 
 def _config(paths: InstancePaths) -> Config:
+    """Read the instance's configuration, or refuse with every problem it has.
+
+    Args:
+        paths: The instance's paths.
+
+    Returns:
+        The configuration.
+
+    Raises:
+        Refused: When the file cannot be read or has problems, with every one of them.
+    """
     try:
         return parse_config(paths.config.read_bytes(), paths)
     except OSError as error:
@@ -93,11 +119,32 @@ def _config(paths: InstancePaths) -> Config:
 
 
 def _audit(config: Config) -> AuditLog:
+    """Return the instance's audit log, making its folder first.
+
+    Args:
+        config: The instance's configuration.
+
+    Returns:
+        The audit log.
+    """
     config.storage.dir.mkdir(mode=0o700, parents=True, exist_ok=True)
     return AuditLog(config.storage.dir / 'audit.log')
 
 
 def _server(config: Config, request: dict[str, Any], timeout: float | None = 60) -> dict[str, Any]:
+    """Send a request to the running server and return its answer, or refuse with the error it gives.
+
+    Args:
+        config: The instance's configuration, which places `control.sock`.
+        request: The request; the person who ran `sudo`, if anyone, is added to it.
+        timeout: Seconds to wait for the answer; None waits as long as it takes.
+
+    Returns:
+        The server's answer.
+
+    Raises:
+        Refused: When no server runs, or it answers with an error.
+    """
     request = dict(request, sudo_user=os.environ.get('SUDO_USER') or None)
     try:
         answer = send(config.storage.dir / 'control.sock', request, timeout)
@@ -109,6 +156,14 @@ def _server(config: Config, request: dict[str, Any], timeout: float | None = 60)
 
 
 def _shown(args: Any) -> str:
+    """Return a job's arguments as one line, with what the agent wrote escaped.
+
+    Args:
+        args: The job's arguments.
+
+    Returns:
+        The line, as `name: value` pairs for an object.
+    """
     if not isinstance(args, dict):
         return escape(compact(args))
     return ', '.join(f'{escape(str(name))}: {escape(value if isinstance(value, str) else compact(value))}'
@@ -116,7 +171,14 @@ def _shown(args: Any) -> str:
 
 
 def _source_address(host: str) -> str:
-    """Return the address this machine uses to reach a host, which `from=` names unless NAT changes it."""
+    """Return the address this machine uses to reach a host, which `from=` names unless NAT changes it.
+
+    Args:
+        host: The host name or address to reach.
+
+    Returns:
+        The address, or a placeholder to fill in when no route to the host is known.
+    """
     try:
         family = socket.AF_INET6 if ':' in host else socket.AF_INET
         with socket.socket(family, socket.SOCK_DGRAM) as probe:
@@ -127,6 +189,18 @@ def _source_address(host: str) -> str:
 
 
 def _token(paths: InstancePaths, args: argparse.Namespace) -> int:
+    """Run `shell-gate token` and return its exit code.
+
+    Args:
+        paths: The instance's paths.
+        args: The parsed command line.
+
+    Returns:
+        0 when it worked.
+
+    Raises:
+        Refused: When the command cannot be done, with the reason to print.
+    """
     from shell_gate.tokens import TokenError, TokenStore  # pylint: disable=import-outside-toplevel
     store = TokenStore(paths.tokens)
     config = _config(paths)
@@ -152,6 +226,17 @@ def _token(paths: InstancePaths, args: argparse.Namespace) -> int:
 
 
 def _reload(paths: InstancePaths) -> int:
+    """Run `shell-gate reload` and return its exit code.
+
+    Args:
+        paths: The instance's paths.
+
+    Returns:
+        0 when the server applied the configuration.
+
+    Raises:
+        Refused: When the command cannot be done, with the reason to print.
+    """
     from shell_gate.serve import listen_shape, restart_needed  # pylint: disable=import-outside-toplevel
     raw = paths.config.read_bytes()
     config, report = check_instance(paths, raw, probe=SystemProbe(), serving=False, reloading=True)
@@ -172,6 +257,17 @@ def _reload(paths: InstancePaths) -> int:
 
 
 def _check(paths: InstancePaths) -> int:
+    """Run `shell-gate check` and return its exit code.
+
+    Args:
+        paths: The instance's paths.
+
+    Returns:
+        0 when every check passed.
+
+    Raises:
+        Refused: When a check failed, with every problem.
+    """
     _, report = check_instance(paths, paths.config.read_bytes(), probe=SystemProbe(), serving=False)
     for warning in report.warnings:
         say(f'warning: {warning}')
@@ -182,6 +278,18 @@ def _check(paths: InstancePaths) -> int:
 
 
 def _gate_commands(paths: InstancePaths, args: argparse.Namespace) -> int:
+    """Run `pending`, `jobs`, `approve`, `reject` or `cancel` and return its exit code.
+
+    Args:
+        paths: The instance's paths.
+        args: The parsed command line.
+
+    Returns:
+        0 when it worked.
+
+    Raises:
+        Refused: When the command cannot be done, with the reason to print.
+    """
     config = _config(paths)
     if args.command == 'pending':
         for job in _server(config, {'op': 'pending'}).get('jobs', []):
@@ -203,6 +311,18 @@ def _gate_commands(paths: InstancePaths, args: argparse.Namespace) -> int:
 
 
 def _setup_command(paths: InstancePaths, args: argparse.Namespace) -> int:
+    """Run `shell-gate target` or `shell-gate jump` and return its exit code.
+
+    Args:
+        paths: The instance's paths.
+        args: The parsed command line.
+
+    Returns:
+        0 when it worked, 1 when it failed or the person said no.
+
+    Raises:
+        Refused: When the command cannot be done, with the reason to print.
+    """
     from shell_gate import admin  # pylint: disable=import-outside-toplevel
     from shell_gate.channels import SubprocessLauncher  # pylint: disable=import-outside-toplevel
     config = _config(paths)
@@ -241,6 +361,18 @@ def _setup_command(paths: InstancePaths, args: argparse.Namespace) -> int:
 
 
 def _pack(paths: InstancePaths, args: argparse.Namespace) -> int:
+    """Run `shell-gate pack` and return its exit code.
+
+    Args:
+        paths: The instance's paths.
+        args: The parsed command line.
+
+    Returns:
+        0 when it worked, 1 when it failed or the person said no.
+
+    Raises:
+        Refused: When the command cannot be done, with the reason to print.
+    """
     from shell_gate import packadmin  # pylint: disable=import-outside-toplevel
     config = _config(paths)
     audit = _audit(config)
@@ -259,6 +391,17 @@ def _pack(paths: InstancePaths, args: argparse.Namespace) -> int:
 
 
 def _whoami(paths: InstancePaths) -> int:
+    """Run `shell-gate channel whoami` and return its exit code.
+
+    Args:
+        paths: The instance's paths.
+
+    Returns:
+        0 when the person was found.
+
+    Raises:
+        Refused: When the command cannot be done, with the reason to print.
+    """
     from shell_gate.telegram import TelegramApi, read_token, whoami_alone  # pylint: disable=import-outside-toplevel
     raw = paths.config.read_bytes()
     config: Config | None
@@ -296,6 +439,18 @@ def _whoami(paths: InstancePaths) -> int:
 
 
 def _log(paths: InstancePaths, args: argparse.Namespace) -> int:
+    """Run `shell-gate log` and return its exit code.
+
+    Args:
+        paths: The instance's paths.
+        args: The parsed command line.
+
+    Returns:
+        0 when it worked.
+
+    Raises:
+        Refused: When the command cannot be done, with the reason to print.
+    """
     from shell_gate import logview  # pylint: disable=import-outside-toplevel
     config = _config(paths)
     try:
@@ -318,7 +473,18 @@ def _log(paths: InstancePaths, args: argparse.Namespace) -> int:
 
 
 def run_command(paths: InstancePaths, args: argparse.Namespace) -> int:
-    """Run one command on an instance."""
+    """Run one command on an instance.
+
+    Args:
+        paths: The instance's paths.
+        args: The parsed command line.
+
+    Returns:
+        The command's exit code.
+
+    Raises:
+        Refused: When the command cannot be done, with the reason to print.
+    """
     command = args.command
     if command == 'serve':
         from shell_gate.serve import serve  # pylint: disable=import-outside-toplevel
@@ -345,7 +511,14 @@ def run_command(paths: InstancePaths, args: argparse.Namespace) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
-    """Run the command line and return its exit code."""
+    """Run the command line and return its exit code.
+
+    Args:
+        argv: The arguments after the program name; None reads them from `sys.argv`.
+
+    Returns:
+        0 when the command worked, else 1 or what the command returned.
+    """
     root = parser()
     args = root.parse_args(argv)
     if args.command == 'cancel' and not args.job and not args.all:

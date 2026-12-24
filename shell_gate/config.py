@@ -17,6 +17,11 @@ class ConfigError(Exception):
     """A configuration with problems, every one of them listed."""
 
     def __init__(self, problems: list[str]) -> None:
+        """Keep the problems, and use them, one on each line, as the message.
+
+        Args:
+            problems: Every problem found.
+        """
         super().__init__('\n'.join(problems))
         self.problems = problems
 
@@ -87,7 +92,14 @@ class OverrideMap:
     commands: dict[str, Any] = field(default_factory=dict)
 
     def lookup(self, cmd: str) -> Any:
-        """Return the value for a command: its own entry first, then its pack's, or None."""
+        """Return the value for a command: its own entry first, then its pack's, or None.
+
+        Args:
+            cmd: The command name, `namespace.command`.
+
+        Returns:
+            The override, or None when neither the command nor its pack has one.
+        """
         if cmd in self.commands:
             return self.commands[cmd]
         return self.packs.get(cmd.split('.')[0])
@@ -176,23 +188,51 @@ class Config:  # pylint: disable=too-many-instance-attributes
     raw: bytes
 
     def group_of(self, cmd: str) -> str | None:
-        """Return the group a command may run on: its override's, its pack's, or `default_group`."""
+        """Return the group a command may run on: its override's, its pack's, or `default_group`.
+
+        Args:
+            cmd: The command name, `namespace.command`.
+
+        Returns:
+            The group name, or None when nothing sets one.
+        """
         group = self.overrides.targets.lookup(cmd)
         return str(group) if group is not None else self.default_group
 
     def allowed_targets(self, cmd: str) -> tuple[str, ...]:
-        """Return the targets a command may run on."""
+        """Return the targets a command may run on.
+
+        Args:
+            cmd: The command name, `namespace.command`.
+
+        Returns:
+            The group's targets; none when the command has no group.
+        """
         group = self.group_of(cmd)
         return self.target_groups.get(group, ()) if group else ()
 
 
 def is_whole(value: Any) -> bool:
-    """Return whether a value is a whole number of at least 1, never a boolean or a fraction."""
+    """Return whether a value is a whole number of at least 1, never a boolean or a fraction.
+
+    Args:
+        value: The value to check.
+
+    Returns:
+        True for an int of at least 1.
+    """
     return isinstance(value, int) and not isinstance(value, bool) and value >= 1
 
 
 def one_line(value: Any) -> bool:
-    """Return whether a value is one line of text of at most 120 characters."""
+    """Return whether a value is one line of text of at most 120 characters.
+
+    Args:
+        value: The value to check.
+
+    Returns:
+        True for text that is not blank, holds no line break and is at most 120 characters.
+    """
     return isinstance(value, str) and bool(value.strip()) and '\n' not in value and len(value) <= 120
 
 
@@ -203,7 +243,16 @@ class Reader:
         self.problems: list[str] = []
 
     def section(self, data: Any, where: str, allowed: tuple[str, ...]) -> dict[str, Any]:
-        """Return a section as a mapping, naming each unknown field."""
+        """Return a section as a mapping, naming each unknown field.
+
+        Args:
+            data: The section as read; None counts as empty.
+            where: Where the section is, as the problems name it.
+            allowed: The fields the section may have.
+
+        Returns:
+            The section, or an empty one when it is left out or is not a mapping.
+        """
         if data is None:
             return {}
         if not isinstance(data, dict):
@@ -215,13 +264,33 @@ class Reader:
         return data
 
     def need(self, data: dict[str, Any], keys: tuple[str, ...], where: str) -> bool:
-        """Name each required field that is missing, and return whether all are there."""
+        """Name each required field that is missing, and return whether all are there.
+
+        Args:
+            data: The section.
+            keys: The fields it must have.
+            where: Where the section is, as the problems name it.
+
+        Returns:
+            True when every field is there.
+        """
         missing = [key for key in keys if key not in data]
         self.problems += [f'{where} needs {key}' for key in missing]
         return not missing
 
     def whole(self, data: dict[str, Any], key: str, setting: str, default: int, maximum: int | None = None) -> int:
-        """Return a number setting, or its default when it is left out."""
+        """Return a number setting, or its default when it is left out.
+
+        Args:
+            data: The section.
+            key: The field.
+            setting: The setting as the problems name it, such as `limits.max_request_kb`.
+            default: The value used when the field is left out or refused.
+            maximum: The largest value allowed; None sets no top.
+
+        Returns:
+            The setting, or `default` when it is left out or refused.
+        """
         if key not in data:
             return default
         value = data[key]
@@ -235,12 +304,31 @@ class Reader:
 
 
 def _path(base: Path, text: str) -> Path:
+    """Return a path from the configuration: absolute, from the home folder, or else in the instance folder.
+
+    Args:
+        base: The instance folder a relative path is in.
+        text: The path as written.
+
+    Returns:
+        The path.
+    """
     if text.startswith('~'):
         return expand_home(text)
     return base / text if not text.startswith('/') else Path(text)
 
 
 def _listen(read: Reader, data: Any, base: Path) -> Listen:
+    """Read the `listen` section.
+
+    Args:
+        read: Collects the problems.
+        data: The section as read.
+        base: The instance folder the TLS files may be named from.
+
+    Returns:
+        The section, with empty or default values in place of those refused.
+    """
     section = read.section(data, 'listen', ('address', 'port', 'allow_from', 'address_wait_min', 'tls'))
     if data is None:
         read.problems.append('config.yaml needs listen')
@@ -292,6 +380,16 @@ def _listen(read: Reader, data: Any, base: Path) -> Listen:
 
 
 def _tls(read: Reader, value: Any, base: Path) -> Tls | None:
+    """Read `listen.tls`: None when it is `disabled` or refused.
+
+    Args:
+        read: Collects the problems.
+        value: The `tls` value as read.
+        base: The instance folder the TLS files may be named from.
+
+    Returns:
+        The TLS files and when to warn before they expire, or None.
+    """
     if value == 'disabled':
         return None
     if not isinstance(value, dict):
@@ -311,6 +409,16 @@ def _tls(read: Reader, value: Any, base: Path) -> Tls | None:
 
 
 def _job_dir(read: Reader, section: dict[str, Any], where: str) -> str | None:
+    """Return a target's `job_dir` as written, or None when it is left out or refused.
+
+    Args:
+        read: Collects the problems.
+        section: The target's or jump host's section.
+        where: Where the section is, as the problems name it.
+
+    Returns:
+        The path as written, or None.
+    """
     if 'job_dir' not in section:
         return None
     value = section['job_dir']
@@ -321,6 +429,16 @@ def _job_dir(read: Reader, section: dict[str, Any], where: str) -> str | None:
 
 
 def _description(read: Reader, section: dict[str, Any], where: str) -> str:
+    """Return a target's description, or an empty one when it is left out.
+
+    Args:
+        read: Collects the problems.
+        section: The target's section.
+        where: Where the section is, as the problems name it.
+
+    Returns:
+        The description.
+    """
     value = section.get('description', '')
     if 'description' in section and not one_line(value):
         read.problems.append(f'{where}.description must be one line of at most 120 characters')
@@ -328,6 +446,16 @@ def _description(read: Reader, section: dict[str, Any], where: str) -> str:
 
 
 def _targets(read: Reader, data: Any, jumps: dict[str, JumpHost]) -> dict[str, Target]:
+    """Read the `targets` section.
+
+    Args:
+        read: Collects the problems.
+        data: The section as read.
+        jumps: The jump hosts read, which an SSH target may name.
+
+    Returns:
+        The targets read, by name; a refused one is left out.
+    """
     targets: dict[str, Target] = {}
     if data is None:
         return targets
@@ -371,6 +499,15 @@ def _targets(read: Reader, data: Any, jumps: dict[str, JumpHost]) -> dict[str, T
 
 
 def _jumps(read: Reader, data: Any) -> dict[str, JumpHost]:
+    """Read the `jump_hosts` section.
+
+    Args:
+        read: Collects the problems.
+        data: The section as read.
+
+    Returns:
+        The jump hosts read, by name; a refused one is left out.
+    """
     jumps: dict[str, JumpHost] = {}
     if data is None:
         return jumps
@@ -392,6 +529,17 @@ def _jumps(read: Reader, data: Any) -> dict[str, JumpHost]:
 
 
 def _groups(read: Reader, data: Any, targets: dict[str, Any], declared: set[str]) -> dict[str, tuple[str, ...]]:
+    """Read the `target_groups` section.
+
+    Args:
+        read: Collects the problems.
+        data: The section as read.
+        targets: The targets read.
+        declared: Every target name the file declares, refused ones included, so a refused target is not named twice.
+
+    Returns:
+        The groups read, by name, each with its targets.
+    """
     groups: dict[str, tuple[str, ...]] = {}
     if data is None:
         return groups
@@ -414,6 +562,17 @@ def _groups(read: Reader, data: Any, targets: dict[str, Any], declared: set[str]
 
 
 def _overrides(read: Reader, data: Any, groups: dict[str, Any], max_request_kb: int) -> Overrides:
+    """Read the `command_overrides` section.
+
+    Args:
+        read: Collects the problems.
+        data: The section as read.
+        groups: The target groups read, which a `targets` override must name.
+        max_request_kb: The largest request, in KB; no `max_args_kb` override may be above it.
+
+    Returns:
+        The overrides read; a refused one is left out.
+    """
     section = read.section(data, 'command_overrides', ('execution', 'targets', 'max_args_kb'))
     maps: dict[str, OverrideMap] = {}
     for kind in ('execution', 'targets', 'max_args_kb'):
@@ -438,6 +597,15 @@ def _overrides(read: Reader, data: Any, groups: dict[str, Any], max_request_kb: 
 
 
 def _channels(read: Reader, data: Any) -> dict[str, Channel]:
+    """Read `approvals.channels`.
+
+    Args:
+        read: Collects the problems.
+        data: The section as read.
+
+    Returns:
+        The channels read, by kind; a refused one is left out.
+    """
     channels: dict[str, Channel] = {}
     if data is None:
         return channels
@@ -473,6 +641,17 @@ def _channels(read: Reader, data: Any) -> dict[str, Channel]:
 
 
 def _users(read: Reader, value: Any, where: str, kind: type) -> list[Any] | None:
+    """Return a channel's `allowed_users`, or None when the list is refused.
+
+    Args:
+        read: Collects the problems.
+        value: The list as read.
+        where: Where the channel is, as the problems name it.
+        kind: The type every ID must be: `int` for Telegram, `str` for Slack.
+
+    Returns:
+        The IDs, or None.
+    """
     if not isinstance(value, list):
         read.problems.append(f'{where}.allowed_users must be a list of user IDs')
         return None
@@ -489,7 +668,18 @@ def _users(read: Reader, value: Any, where: str, kind: type) -> list[Any] | None
 
 
 def parse_config(raw: bytes, paths: InstancePaths) -> Config:
-    """Read a configuration and check it, raising with every problem found."""
+    """Read a configuration and check it, raising with every problem found.
+
+    Args:
+        raw: The bytes of `config.yaml`.
+        paths: The instance's paths, which relative paths are read from.
+
+    Returns:
+        The configuration.
+
+    Raises:
+        ConfigError: When the file does not load or has any problem, with every one of them.
+    """
     try:
         data = loads(raw)
     except YamlError as error:
@@ -542,6 +732,16 @@ def parse_config(raw: bytes, paths: InstancePaths) -> Config:
 
 
 def _storage(read: Reader, data: Any, paths: InstancePaths) -> Storage:
+    """Read the `storage` section.
+
+    Args:
+        read: Collects the problems.
+        data: The section as read.
+        paths: The instance's paths; only the default configuration may leave `storage.dir` out.
+
+    Returns:
+        The section, with defaults in place of what is left out or refused.
+    """
     from shell_gate.paths import default_storage  # pylint: disable=import-outside-toplevel
     section = read.section(data, 'storage', ('dir', 'keep_jobs_days'))
     keep = read.whole(section, 'keep_jobs_days', 'storage.keep_jobs_days', 30)

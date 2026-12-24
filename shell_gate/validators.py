@@ -24,7 +24,16 @@ class Verdict:
 
 
 def validator_env(command: Command, meta: PackMeta, environ: Mapping[str, str]) -> dict[str, str]:
-    """Return the only environment a validator gets."""
+    """Return the only environment a validator gets.
+
+    Args:
+        command: The command whose validator runs.
+        meta: The command's pack, which names the server variables its validators may read.
+        environ: The server's own environment, the only source of those variables.
+
+    Returns:
+        The variables, by name.
+    """
     env = {
         'HOME': str(home_of_current_user()),
         'PATH': FIXED_PATH,
@@ -39,24 +48,42 @@ class _Tail:
     """Keeps the last bytes of a stream as they arrive, and counts the rest."""
 
     def __init__(self, limit: int) -> None:
+        """Keep nothing yet.
+
+        Args:
+            limit: The most bytes kept; older ones are counted and dropped.
+        """
         self.limit = limit
         self.kept = b''
         self.total = 0
 
     async def read(self, stream: asyncio.StreamReader) -> None:
-        """Read the stream to its end."""
+        """Read the stream to its end.
+
+        Args:
+            stream: The validator's stderr.
+        """
         while chunk := await stream.read(65536):
             self.total += len(chunk)
             self.kept = (self.kept + chunk)[-self.limit:]
 
     def text(self) -> str:
-        """Return what was kept, with a marker for what came before."""
+        """Return what was kept, with a marker for what came before.
+
+        Returns:
+            The bytes kept as text, after a line that counts those cut, if any were.
+        """
         before = self.total - len(self.kept)
         body = self.kept.decode('utf-8', errors='replace').rstrip()
         return f'[cut: {before:,} bytes before]\n{body}' if before else body
 
 
 def _kill(process: Process) -> None:
+    """Kill a validator's whole process group, if it is still there.
+
+    Args:
+        process: The validator process, which leads its own process group.
+    """
     try:
         os.killpg(process.pid, signal.SIGKILL)
     except (ProcessLookupError, PermissionError):
@@ -65,7 +92,20 @@ def _kill(process: Process) -> None:
 
 async def run_validator(command: Command, meta: PackMeta, args: Any, *, limit_s: float, budget_s: float,
                         stderr_kb: int, environ: Mapping[str, str]) -> Verdict:
-    """Run a validator with the arguments as JSON on stdin; exit 0 accepts, anything else denies with its stderr."""
+    """Run a validator with the arguments as JSON on stdin; exit 0 accepts, anything else denies with its stderr.
+
+    Args:
+        command: The command whose validator runs.
+        meta: The command's pack.
+        args: The arguments of the call, already checked against the schema.
+        limit_s: Seconds one validator may run, the command's own limit.
+        budget_s: Seconds left of the time every validator of the call shares; a tighter budget wins.
+        stderr_kb: The most of stderr kept as the reason, in KB; the end is kept.
+        environ: The server's own environment, from which the pack's validator variables are taken.
+
+    Returns:
+        The verdict: accepted, or denied with the validator's stderr or why it never answered.
+    """
     script = command.folder / str(command.validate)
     try:
         process = await asyncio.create_subprocess_exec(

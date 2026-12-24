@@ -35,12 +35,24 @@ KILLED_BY_LOGIND = ("a job did not survive its connection: the test job's keeper
 
 
 def sudo_user() -> str | None:
-    """Return the person who ran this command through `sudo`, if any."""
+    """Return the person who ran this command through `sudo`, if any.
+
+    Returns:
+        `SUDO_USER`, or None when it is not set.
+    """
     return os.environ.get('SUDO_USER') or None
 
 
 def make_key(path: Path, comment: str) -> str:
-    """Create an ed25519 key with no passphrase, readable only by its owner, and return its public line."""
+    """Create an ed25519 key with no passphrase, readable only by its owner, and return its public line.
+
+    Args:
+        path: Where the private key goes; the public key goes next to it.
+        comment: The key's comment.
+
+    Returns:
+        The public key as `type base64`, without its comment.
+    """
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     for old in (path, path.with_name(path.name + '.pub')):
         old.unlink(missing_ok=True)
@@ -51,6 +63,18 @@ def make_key(path: Path, comment: str) -> str:
 
 
 def _ssh_target(config: Config, name: str) -> SshTarget:
+    """Return an SSH target of the instance, or refuse a name that is not one.
+
+    Args:
+        config: The instance's configuration.
+        name: The target name.
+
+    Returns:
+        The target.
+
+    Raises:
+        RuntimeError: When the name is not an SSH target of the instance.
+    """
     target = config.targets.get(name)
     if not isinstance(target, SshTarget):
         raise RuntimeError(f'{name} is not an SSH target of this instance')
@@ -59,7 +83,19 @@ def _ssh_target(config: Config, name: str) -> SshTarget:
 
 def target_init(paths: InstancePaths, config: Config, name: str, *, from_address: str, say: Say,
                 audit: AuditLog) -> None:
-    """Create an SSH target's key and print the restricted line to add on the target."""
+    """Create an SSH target's key and print the restricted line to add on the target.
+
+    Args:
+        paths: The instance's paths.
+        config: The instance's configuration.
+        name: The SSH target.
+        from_address: The address the target sees the gate machine connect from, written into the key's `from=`.
+        say: Prints one line for the person.
+        audit: The audit log.
+
+    Raises:
+        RuntimeError: When the name is not an SSH target of the instance, or it has a key already.
+    """
     _ssh_target(config, name)
     key = paths.target_key(name)
     if key.exists():
@@ -72,7 +108,19 @@ def target_init(paths: InstancePaths, config: Config, name: str, *, from_address
 
 def jump_init(paths: InstancePaths, config: Config, name: str, *, from_address: str, say: Say,
               audit: AuditLog) -> None:
-    """Create a jump host's key and print the line that lets it forward and nothing more."""
+    """Create a jump host's key and print the line that lets it forward and nothing more.
+
+    Args:
+        paths: The instance's paths.
+        config: The instance's configuration.
+        name: The jump host.
+        from_address: The address the target sees the gate machine connect from, written into the key's `from=`.
+        say: Prints one line for the person.
+        audit: The audit log.
+
+    Raises:
+        RuntimeError: When the name is not a jump host of the instance, or it has a key already.
+    """
     if name not in config.jump_hosts:
         raise RuntimeError(f'{name} is not a jump host of this instance')
     key = paths.jump_key(name)
@@ -85,7 +133,17 @@ def jump_init(paths: InstancePaths, config: Config, name: str, *, from_address: 
 
 
 async def scan_host_key(paths: InstancePaths, host: str, port: int, jump: JumpHost | None) -> list[str]:
-    """Make a first connection and return the host keys the server offered, as `known_hosts` lines."""
+    """Make a first connection and return the host keys the server offered, as `known_hosts` lines.
+
+    Args:
+        paths: The instance's paths, which place the jump host's key.
+        host: The host name or address.
+        port: The SSH port.
+        jump: The jump host to go through; None connects directly.
+
+    Returns:
+        The lines; none when the host offered no key.
+    """
     with tempfile.TemporaryDirectory() as folder:
         found = Path(folder) / 'known_hosts'
         argv = ['ssh', '-F', 'none', '-o', f'UserKnownHostsFile={found}', '-o', 'GlobalKnownHostsFile=/dev/null',
@@ -109,6 +167,21 @@ async def scan_host_key(paths: InstancePaths, host: str, port: int, jump: JumpHo
 
 async def _pin(paths: InstancePaths, label: str, host: str, port: int, jump: JumpHost | None, *, ask: Ask, say: Say,
                scan: Callable[..., Awaitable[list[str]]] | None) -> list[str] | None:
+    """Show the host keys a host offers and return them after a yes, or None.
+
+    Args:
+        paths: The instance's paths.
+        label: What the host is, as the lines name it.
+        host: The host name or address.
+        port: The SSH port.
+        jump: The jump host to go through; None connects directly.
+        ask: Asks the person a question and returns the answer.
+        say: Prints one line for the person.
+        scan: Returns the host keys offered by a host, port and jump host; None makes a real first connection.
+
+    Returns:
+        The `known_hosts` lines, or None when the host offered none or the person said no.
+    """
     lines = await (scan(host, port, jump) if scan is not None else scan_host_key(paths, host, port, jump))
     if not lines:
         say(f'{label} at {host} port {port} offered no host key; check that it can be reached')
@@ -128,7 +201,23 @@ async def _pin(paths: InstancePaths, label: str, host: str, port: int, jump: Jum
 
 async def target_add(paths: InstancePaths, config: Config, name: str, *, ask: Ask, say: Say, audit: AuditLog,
                      scan: Callable[..., Awaitable[list[str]]] | None = None) -> bool:
-    """Make the first connection to a target, show its host key and pin it after a yes."""
+    """Make the first connection to a target, show its host key and pin it after a yes.
+
+    Args:
+        paths: The instance's paths.
+        config: The instance's configuration.
+        name: The SSH target.
+        ask: Asks the person a question and returns the answer.
+        say: Prints one line for the person.
+        audit: The audit log.
+        scan: Returns the host keys offered by a host, port and jump host; None makes a real first connection.
+
+    Returns:
+        True when the key was pinned.
+
+    Raises:
+        RuntimeError: When the name is not an SSH target of the instance.
+    """
     target = _ssh_target(config, name)
     jump = config.jump_hosts.get(target.jump) if target.jump else None
     lines = await _pin(paths, name, target.host, target.port, jump, ask=ask, say=say, scan=scan)
@@ -140,7 +229,23 @@ async def target_add(paths: InstancePaths, config: Config, name: str, *, ask: As
 
 async def jump_add(paths: InstancePaths, config: Config, name: str, *, ask: Ask, say: Say, audit: AuditLog,
                    scan: Callable[..., Awaitable[list[str]]] | None = None) -> bool:
-    """Make the first connection to a jump host, show its host key and pin it after a yes."""
+    """Make the first connection to a jump host, show its host key and pin it after a yes.
+
+    Args:
+        paths: The instance's paths.
+        config: The instance's configuration.
+        name: The jump host.
+        ask: Asks the person a question and returns the answer.
+        say: Prints one line for the person.
+        audit: The audit log.
+        scan: Returns the host keys offered by a host, port and jump host; None makes a real first connection.
+
+    Returns:
+        True when the key was pinned.
+
+    Raises:
+        RuntimeError: When the name is not a jump host of the instance.
+    """
     jump = config.jump_hosts.get(name)
     if jump is None:
         raise RuntimeError(f'{name} is not a jump host of this instance')
@@ -152,6 +257,14 @@ async def jump_add(paths: InstancePaths, config: Config, name: str, *, ask: Ask,
 
 
 def _names_of(cert_path: Path) -> list[str]:
+    """Return the addresses and host names a certificate names, or none when it cannot be read.
+
+    Args:
+        cert_path: The certificate file.
+
+    Returns:
+        The IP addresses, then the host names.
+    """
     try:
         cert = x509.load_pem_x509_certificate(cert_path.read_bytes())
         alt = cert.extensions.get_extension_for_class(x509.SubjectAlternativeName).value
@@ -162,7 +275,17 @@ def _names_of(cert_path: Path) -> list[str]:
 
 def tls_init(cert_path: Path, key_path: Path, names: list[str],
              now: datetime.datetime | None = None) -> list[str]:
-    """Write a leaf certificate valid for 825 days naming `names`, and its owner-only key; return the names."""
+    """Write a leaf certificate valid for 825 days naming `names`, and its owner-only key; return the names.
+
+    Args:
+        cert_path: Where the certificate goes.
+        key_path: Where its private key goes.
+        names: The addresses and host names it names.
+        now: The time it is valid from; None uses the time now.
+
+    Returns:
+        The names.
+    """
     now = now or datetime.datetime.now(datetime.timezone.utc)
     private = ec.generate_private_key(ec.SECP256R1())
     alt: list[x509.GeneralName] = []
@@ -196,7 +319,19 @@ def tls_init(cert_path: Path, key_path: Path, names: list[str],
 
 def tls_command(paths: InstancePaths, config: Config, names: list[str], *, ask: Ask, say: Say,
                 audit: AuditLog) -> bool:
-    """`shell-gate tls init`: make or renew the certificate, keeping its names unless new ones are given."""
+    """`shell-gate tls init`: make or renew the certificate, keeping its names unless new ones are given.
+
+    Args:
+        paths: The instance's paths.
+        config: The instance's configuration.
+        names: More names for the certificate, after the listen address; empty keeps those it has.
+        ask: Asks the person a question and returns the answer.
+        say: Prints one line for the person.
+        audit: The audit log.
+
+    Returns:
+        True when a certificate was written; False when the person said no.
+    """
     address = config.listen.address
     renewing = paths.tls_cert.exists() or paths.tls_key.exists()
     if names:
@@ -229,7 +364,18 @@ def tls_command(paths: InstancePaths, config: Config, names: list[str], *, ask: 
 
 def channel_argv(paths: InstancePaths, config: Config, target: Target, call: WrapperCall,
                  key: Path | None = None) -> list[str]:
-    """Return the command that opens a channel to a target, as a job's channel opens it."""
+    """Return the command that opens a channel to a target, as a job's channel opens it.
+
+    Args:
+        paths: The instance's paths.
+        config: The instance's configuration.
+        target: The target.
+        call: The wrapper call the channel carries.
+        key: The key to log in with; None uses the target's own.
+
+    Returns:
+        The command.
+    """
     if isinstance(target, SshTarget):
         jump = config.jump_hosts.get(target.jump) if target.jump else None
         return ssh_argv(target, paths, jump, call.command_line(), key)
@@ -243,17 +389,38 @@ class _Tester:
 
     def __init__(self, paths: InstancePaths, config: Config, target: Target, launcher: Launcher,
                  key: Path | None) -> None:
+        """Set up the test of one target.
+
+        Args:
+            paths: The instance's paths.
+            config: The instance's configuration.
+            target: The target.
+            launcher: Opens channels; tests replace it.
+            key: The key to log in with; None uses the target's own.
+        """
         self.paths, self.config, self.target, self.launcher, self.key = paths, config, target, launcher, key
         self.ids: list[str] = []
 
     def job_id(self) -> str:
-        """Return a new id for a test job, to clean up at the end."""
+        """Return a new id for a test job, to clean up at the end.
+
+        Returns:
+            The ID: `t-` and 12 random hex digits.
+        """
         job_id = 't-' + secrets.token_hex(6)
         self.ids.append(job_id)
         return job_id
 
     async def run(self, call: WrapperCall, keep: Callable[[Frame], bool] | None = None) -> tuple[list[Frame], Any]:
-        """Open a channel; read every frame, or stop at the first `keep` accepts; return the frames and the channel."""
+        """Open a channel; read every frame, or stop at the first `keep` accepts; return the frames and the channel.
+
+        Args:
+            call: The wrapper call the channel carries.
+            keep: Returns whether to stop reading at a frame; None reads to the end.
+
+        Returns:
+            The frames read, and the channel.
+        """
         proc = await self.launcher(channel_argv(self.paths, self.config, self.target, call, self.key), call.stdin(),
                                    new_session=self.target.protocol == 'self')
         frames = []
@@ -265,7 +432,15 @@ class _Tester:
         return frames, proc
 
     async def failure(self, frames: list[Frame], proc: Any) -> str | None:
-        """Return the plain words for a channel that failed before the wrapper could say anything."""
+        """Return the plain words for a channel that failed before the wrapper could say anything.
+
+        Args:
+            frames: The frames read.
+            proc: The channel, whose stderr says what failed.
+
+        Returns:
+            The failure in plain words, or None when the wrapper spoke.
+        """
         kinds = [frame.kind for frame in frames]
         for frame in frames:
             if frame.kind == 'NOBASH5':
@@ -279,7 +454,14 @@ class _Tester:
         return None
 
     async def probe(self, text: str) -> str | None:
-        """Check the connection, `job_dir` and how the shell reads a quoted string."""
+        """Check the connection, `job_dir` and how the shell reads a quoted string.
+
+        Args:
+            text: The quoted string sent to the target, which it must read back unchanged.
+
+        Returns:
+            The first failure, or None when every check passed.
+        """
         call = WrapperCall(mode='probe', job_id=self.job_id(), job_dir=self.target.job_dir, probe=text)
         self.ids.pop()
         frames, proc = await self.run(call)
@@ -294,7 +476,15 @@ class _Tester:
         return None
 
     async def once(self, kind: str, call: WrapperCall) -> str | None:
-        """Run one quick command through the wrapper and check it exited 0."""
+        """Run one quick command through the wrapper and check it exited 0.
+
+        Args:
+            kind: What the step is, as a failure names it.
+            call: The wrapper call to run.
+
+        Returns:
+            The failure, or None when it exited 0.
+        """
         frames, proc = await self.run(call)
         problem = await self.failure(frames, proc)
         if problem:
@@ -305,7 +495,11 @@ class _Tester:
         return None
 
     async def survive(self) -> str | None:
-        """Start a test job, close its channel, check it lives on, then stop it through a stopper."""
+        """Start a test job, close its channel, check it lives on, then stop it through a stopper.
+
+        Returns:
+            The failure, or None when the job lived on and then stopped.
+        """
         job_id = self.job_id()
         call = WrapperCall(mode='start', job_id=job_id, job_dir=self.target.job_dir, timeout_s=120,
                            exec=('sleep', '300'))
@@ -341,7 +535,24 @@ class _Tester:
 
 async def target_test(paths: InstancePaths, config: Config, name: str, *, launcher: Launcher, say: Say,
                       audit: AuditLog, probe_text: str = PROBE_TEXT, key: Path | None = None) -> bool:
-    """Check a target the way a job uses it, naming the first failure in plain words; it makes no job."""
+    """Check a target the way a job uses it, naming the first failure in plain words; it makes no job.
+
+    Args:
+        paths: The instance's paths.
+        config: The instance's configuration.
+        name: The target.
+        launcher: Opens channels; tests replace it.
+        say: Prints one line for the person.
+        audit: The audit log.
+        probe_text: The quoted string sent to the target, which it must read back unchanged.
+        key: The key to log in with, such as a new one being tried; None uses the target's own.
+
+    Returns:
+        True when every step passed.
+
+    Raises:
+        RuntimeError: When the name is not a target of the instance.
+    """
     target = config.targets.get(name)
     if target is None:
         raise RuntimeError(f'{name} is not a target of this instance')
@@ -369,7 +580,22 @@ async def target_test(paths: InstancePaths, config: Config, name: str, *, launch
 
 async def jump_test(paths: InstancePaths, config: Config, name: str, *, launcher: Launcher, say: Say,
                     audit: AuditLog) -> bool:
-    """Check that a jump host takes its key, and warn when the key can run commands there."""
+    """Check that a jump host takes its key, and warn when the key can run commands there.
+
+    Args:
+        paths: The instance's paths.
+        config: The instance's configuration.
+        name: The jump host.
+        launcher: Opens channels; tests replace it.
+        say: Prints one line for the person.
+        audit: The audit log.
+
+    Returns:
+        True when the jump host took the key.
+
+    Raises:
+        RuntimeError: When the name is not a jump host of the instance.
+    """
     jump = config.jump_hosts.get(name)
     if jump is None:
         raise RuntimeError(f'{name} is not a jump host of this instance')
@@ -395,12 +621,32 @@ async def jump_test(paths: InstancePaths, config: Config, name: str, *, launcher
 
 
 def _prefixed(say: Say, label: str) -> Say:
+    """Return a printer that starts each line with a label.
+
+    Args:
+        say: Prints one line for the person.
+        label: The label, such as a target name.
+
+    Returns:
+        The printer.
+    """
     return lambda line: say(f'{label}: {line}')
 
 
 async def reach_all(paths: InstancePaths, config: Config, *, launcher: Launcher, say: Say,
                     audit: AuditLog) -> dict[str, bool]:
-    """Check every jump host and SSH target as their test commands do, report each, and never stop on one."""
+    """Check every jump host and SSH target as their test commands do, report each, and never stop on one.
+
+    Args:
+        paths: The instance's paths.
+        config: The instance's configuration.
+        launcher: Opens channels; tests replace it.
+        say: Prints one line for the person.
+        audit: The audit log.
+
+    Returns:
+        Whether each SSH target passed, by name.
+    """
     for name in sorted(config.jump_hosts):
         await jump_test(paths, config, name, launcher=launcher, say=_prefixed(say, name), audit=audit)
     results = {}
@@ -413,7 +659,24 @@ async def reach_all(paths: InstancePaths, config: Config, *, launcher: Launcher,
 
 async def rotate_key(paths: InstancePaths, config: Config, name: str, *, ask: Ask, say: Say, audit: AuditLog,
                      launcher: Launcher, from_address: str) -> bool:
-    """Replace a target's key, switching over only once a connection with the new one works."""
+    """Replace a target's key, switching over only once a connection with the new one works.
+
+    Args:
+        paths: The instance's paths.
+        config: The instance's configuration.
+        name: The SSH target.
+        ask: Asks the person a question and returns the answer.
+        say: Prints one line for the person.
+        audit: The audit log.
+        launcher: Opens channels; tests replace it.
+        from_address: The address the target sees the gate machine connect from, written into the key's `from=`.
+
+    Returns:
+        True when the new key is in use; False when it does not work yet, so the old one stays.
+
+    Raises:
+        RuntimeError: When the name is not an SSH target of the instance.
+    """
     _ssh_target(config, name)
     key = paths.target_key(name)
     new = key.with_name(key.name + '.new')
@@ -437,7 +700,24 @@ async def rotate_key(paths: InstancePaths, config: Config, name: str, *, ask: As
 
 async def jump_rotate_key(paths: InstancePaths, config: Config, name: str, *, ask: Ask, say: Say, audit: AuditLog,
                           launcher: Launcher, from_address: str) -> bool:
-    """Replace a jump host's key, switching over only once a connection with the new one works."""
+    """Replace a jump host's key, switching over only once a connection with the new one works.
+
+    Args:
+        paths: The instance's paths.
+        config: The instance's configuration.
+        name: The jump host.
+        ask: Asks the person a question and returns the answer.
+        say: Prints one line for the person.
+        audit: The audit log.
+        launcher: Opens channels; tests replace it.
+        from_address: The address the target sees the gate machine connect from, written into the key's `from=`.
+
+    Returns:
+        True when the new key is in use; False when it does not work yet, so the old one stays.
+
+    Raises:
+        RuntimeError: When the name is not a jump host of the instance.
+    """
     if name not in config.jump_hosts:
         raise RuntimeError(f'{name} is not a jump host of this instance')
     key = paths.jump_key(name)

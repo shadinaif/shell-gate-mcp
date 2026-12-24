@@ -37,32 +37,77 @@ class Probe(Protocol):
     """The machine, as the startup checks see it."""
 
     def interface_addresses(self) -> set[str]:
-        """Return the addresses on the machine's network interfaces."""
+        """Return the addresses on the machine's network interfaces.
+
+        Returns:
+            The addresses.
+        """
 
     def user_home(self, name: str) -> Path | None:
-        """Return a user's home folder, or None when there is no such user."""
+        """Return a user's home folder, or None when there is no such user.
+
+        Args:
+            name: The user name.
+
+        Returns:
+            The home folder, or None.
+        """
 
     def own_user(self) -> str:
-        """Return the user the layer runs as."""
+        """Return the user the layer runs as.
+
+        Returns:
+            The user name.
+        """
 
     def sudo_works(self, user: str) -> bool:
-        """Return whether `sudo -n -u <user> true` works."""
+        """Return whether `sudo -n -u <user> true` works.
+
+        Args:
+            user: The `run_as` user.
+
+        Returns:
+            True when it does.
+        """
 
     def local_bashes(self) -> list[tuple[str, str]]:
-        """Return each bash found in the fixed list, with its version."""
+        """Return each bash found in the fixed list, with its version.
+
+        Returns:
+            Each bash's path and its version.
+        """
 
     def extra_installed(self, channel: str) -> bool:
-        """Return whether a channel's extra is installed."""
+        """Return whether a channel's extra is installed.
+
+        Args:
+            channel: The channel kind, `telegram` or `slack`.
+
+        Returns:
+            True when it is.
+        """
 
     def port_free(self, address: str, port: int) -> bool:
-        """Return whether the server could listen on a port."""
+        """Return whether the server could listen on a port.
+
+        Args:
+            address: The listen address.
+            port: The listen port.
+
+        Returns:
+            True when it could.
+        """
 
 
 class SystemProbe:
     """The real machine."""
 
     def interface_addresses(self) -> set[str]:
-        """Return the addresses on the machine's interfaces, through psutil, the same on Linux and macOS."""
+        """Return the addresses on the machine's interfaces, through psutil, the same on Linux and macOS.
+
+        Returns:
+            The IPv4 and IPv6 addresses.
+        """
         found = set()
         for addresses in psutil.net_if_addrs().values():
             for item in addresses:
@@ -71,15 +116,33 @@ class SystemProbe:
         return found
 
     def user_home(self, name: str) -> Path | None:
-        """Return a user's home folder from the user records."""
+        """Return a user's home folder from the user records.
+
+        Args:
+            name: The user name.
+
+        Returns:
+            The home folder, or None.
+        """
         return home_of(name)
 
     def own_user(self) -> str:
-        """Return the user the layer runs as."""
+        """Return the user the layer runs as.
+
+        Returns:
+            The user name.
+        """
         return pwd.getpwuid(os.getuid()).pw_name
 
     def sudo_works(self, user: str) -> bool:
-        """Return whether the `sudo` rule for a `run_as` user works without a password."""
+        """Return whether the `sudo` rule for a `run_as` user works without a password.
+
+        Args:
+            user: The `run_as` user.
+
+        Returns:
+            True when it does; False too when `sudo` cannot run or takes over 20 seconds.
+        """
         try:
             return subprocess.run(['sudo', '-n', '-u', user, 'true'], capture_output=True, timeout=20,
                                   check=False).returncode == 0
@@ -87,7 +150,11 @@ class SystemProbe:
             return False
 
     def local_bashes(self) -> list[tuple[str, str]]:
-        """Return each bash in the fixed list on this machine, with its version."""
+        """Return each bash in the fixed list on this machine, with its version.
+
+        Returns:
+            Each bash's path and its version, or `unknown` when it does not say.
+        """
         found = []
         for path in BASH_CANDIDATES:
             if not os.access(path, os.X_OK):
@@ -102,11 +169,26 @@ class SystemProbe:
         return found
 
     def extra_installed(self, channel: str) -> bool:
-        """Return whether every library of a channel's extra can be imported."""
+        """Return whether every library of a channel's extra can be imported.
+
+        Args:
+            channel: The channel kind, `telegram` or `slack`.
+
+        Returns:
+            True when every one can be.
+        """
         return all(importlib.util.find_spec(module) is not None for module in EXTRAS.get(channel, ()))
 
     def port_free(self, address: str, port: int) -> bool:
-        """Return whether a port on an address can be listened on now."""
+        """Return whether a port on an address can be listened on now.
+
+        Args:
+            address: The listen address.
+            port: The listen port.
+
+        Returns:
+            True when a socket could bind it.
+        """
         family = socket.AF_INET6 if ':' in address else socket.AF_INET
         with socket.socket(family, socket.SOCK_STREAM) as probe:
             probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
@@ -127,7 +209,15 @@ class Report:
 
 
 def platform_problem(system: str, euid: int) -> str | None:
-    """Return why the layer refuses to run on this system or as this user, before any other check."""
+    """Return why the layer refuses to run on this system or as this user, before any other check.
+
+    Args:
+        system: The system name, as `platform.system()` gives it.
+        euid: The effective user ID the layer runs as.
+
+    Returns:
+        The refusal, or None.
+    """
     if system not in ('Linux', 'Darwin'):
         return 'shell-gate supports Linux and macOS only'
     if euid == 0:
@@ -136,12 +226,30 @@ def platform_problem(system: str, euid: int) -> str | None:
 
 
 def _private(path: Path, folder: bool = False) -> str | None:
+    """Return the problem with a file or folder others can read, or None; a missing one has none.
+
+    Args:
+        path: The file or folder.
+        folder: Whether it is a folder, which the advice gives mode 700 rather than 600.
+
+    Returns:
+        The problem, with the `chmod` that fixes it, or None.
+    """
     if not path.exists() or owner_only(path):
         return None
     return f'{path} can be read by others than its owner; run chmod {700 if folder else 600} {path}'
 
 
 def _same(first: str, second: str) -> bool:
+    """Return whether two addresses are the same, however they are written.
+
+    Args:
+        first: One address.
+        second: The other address; text that is no address is compared as it is.
+
+    Returns:
+        True when they are.
+    """
     try:
         return ipaddress.ip_address(first) == ipaddress.ip_address(second)
     except ValueError:
@@ -149,10 +257,26 @@ def _same(first: str, second: str) -> bool:
 
 
 def _version(text: str) -> tuple[int, ...]:
+    """Return the major and minor numbers of a version.
+
+    Args:
+        text: The version, such as `5.2.21(1)-release`.
+
+    Returns:
+        The numbers; fewer when the text holds fewer.
+    """
     return tuple(int(part) for part in re.findall(r'\d+', text)[:2])
 
 
 def _targets(config: Config, paths: InstancePaths, probe: Probe, report: Report) -> None:
+    """Check every target and jump host: its key and pinned host key, and a `self` target's user, `sudo` and Bash.
+
+    Args:
+        config: The configuration.
+        paths: The instance's paths, which place the keys.
+        probe: Reports on the machine.
+        report: Collects the problems and warnings.
+    """
     bashes: list[tuple[str, str]] | None = None
     own = probe.own_user()
     for name, target in config.targets.items():
@@ -193,7 +317,13 @@ def _targets(config: Config, paths: InstancePaths, probe: Probe, report: Report)
 
 
 def certificate_checks(config: Config, report: Report, now: datetime.datetime | None = None) -> None:
-    """Check the TLS certificate and key: refuse an expired one or one not naming the address, warn otherwise."""
+    """Check the TLS certificate and key: refuse an expired one or one not naming the address, warn otherwise.
+
+    Args:
+        config: The configuration, whose `listen.tls` names the files.
+        report: Collects the problems and warnings.
+        now: The time the expiry is checked against; None uses the time now.
+    """
     tls = config.listen.tls
     if tls is None:
         return
@@ -220,7 +350,14 @@ def certificate_checks(config: Config, report: Report, now: datetime.datetime | 
 
 
 def is_authority(cert: x509.Certificate) -> bool:
-    """Return whether a certificate can sign others: an authority, or a key usage that allows it."""
+    """Return whether a certificate can sign others: an authority, or a key usage that allows it.
+
+    Args:
+        cert: The certificate.
+
+    Returns:
+        True when it can.
+    """
     try:
         if cert.extensions.get_extension_for_class(x509.BasicConstraints).value.ca:
             return True
@@ -233,6 +370,15 @@ def is_authority(cert: x509.Certificate) -> bool:
 
 
 def _names(cert: x509.Certificate, address: str) -> bool:
+    """Return whether a certificate names an address among its subject alternative names.
+
+    Args:
+        cert: The certificate.
+        address: The listen address.
+
+    Returns:
+        True when it does.
+    """
     try:
         alt = cert.extensions.get_extension_for_class(x509.SubjectAlternativeName).value
     except x509.ExtensionNotFound:
@@ -244,7 +390,17 @@ def _names(cert: x509.Certificate, address: str) -> bool:
 
 
 def _listen(config: Config, probe: Probe, report: Report, serving: bool) -> bool:
-    """Check the listen section; return whether its address is on an interface."""
+    """Check the listen section; return whether its address is on an interface.
+
+    Args:
+        config: The configuration.
+        probe: Reports on the machine.
+        report: Collects the problems and warnings.
+        serving: Whether the server is starting, so its port must be free.
+
+    Returns:
+        True when the address is on an interface.
+    """
     listen = config.listen
     addresses = probe.interface_addresses()
     present = any(_same(listen.address, item) for item in addresses)
@@ -261,7 +417,15 @@ def _listen(config: Config, probe: Probe, report: Report, serving: bool) -> bool
 
 
 def override_problems(config: Config, commands: Path) -> list[str]:
-    """Name every override that names a pack or a command that does not exist."""
+    """Name every override that names a pack or a command that does not exist.
+
+    Args:
+        config: The configuration.
+        commands: The `commands/` folder the packs are installed in.
+
+    Returns:
+        The problems.
+    """
     packs = set(installed(commands))
     problems = []
     for kind in ('execution', 'targets', 'max_args_kb'):
@@ -276,6 +440,12 @@ def override_problems(config: Config, commands: Path) -> list[str]:
 
 
 def _storage(config: Config, report: Report) -> None:
+    """Check the storage folder, making it when it is missing.
+
+    Args:
+        config: The configuration.
+        report: Collects the problems.
+    """
     folder = config.storage.dir
     if not folder.exists():
         try:
@@ -290,6 +460,15 @@ def _storage(config: Config, report: Report) -> None:
 
 
 def _inside(config_path: Path, config: Config) -> bool:
+    """Return whether the configuration file sits inside a pack tree or the job folders.
+
+    Args:
+        config_path: The configuration file.
+        config: The configuration, which places the job folders.
+
+    Returns:
+        True when it does.
+    """
     for parent in config_path.parents:
         if (parent / 'packs.lock').exists():
             return True
@@ -301,6 +480,14 @@ def _inside(config_path: Path, config: Config) -> bool:
 
 
 def _raw_address(raw: bytes) -> str | None:
+    """Return `listen.address` from a file that failed its checks, when it holds an address.
+
+    Args:
+        raw: The bytes of `config.yaml`.
+
+    Returns:
+        The address, or None.
+    """
     try:
         address = str(loads(raw)['listen']['address'])
         ipaddress.ip_address(address)
@@ -311,7 +498,21 @@ def _raw_address(raw: bytes) -> str | None:
 
 def check_instance(paths: InstancePaths, raw: bytes, *, probe: Probe, serving: bool, reloading: bool = False,
                    commands: Path | None = None) -> tuple[Config | None, Report]:
-    """Run every startup check and report every problem, not only the first."""
+    """Run every startup check and report every problem, not only the first.
+
+    Args:
+        paths: The instance's paths.
+        raw: The bytes of `config.yaml`.
+        probe: Reports on the machine.
+        serving: Whether the server is starting, so its port must be free.
+        reloading: Whether `shell-gate reload` runs the checks; of the pack tree's problems only those a new
+            `limits.max_args_kb` makes then count.
+        commands: The `commands/` folder to check; None uses the instance's own.
+
+    Returns:
+        The configuration, or None when it does not parse, and the report of problems, warnings and whether the address
+        is the only thing missing.
+    """
     report = Report()
     for path in (paths.config, paths.tokens, paths.known_hosts):
         if problem := _private(path):
@@ -356,11 +557,27 @@ def check_instance(paths: InstancePaths, raw: bytes, *, probe: Probe, serving: b
 async def wait_for_address(config: Config, probe: Probe, say: Callable[[str], object],
                            clock: Callable[[], float] = time.time,
                            sleep: Callable[[float], Awaitable[None]] = asyncio.sleep) -> str | None:
-    """Wait for the listen address to appear, up to `address_wait_min`; return the refusal when it never does."""
+    """Wait for the listen address to appear, up to `address_wait_min`; return the refusal when it never does.
+
+    Args:
+        config: The configuration, whose `listen` names the address and how long to wait.
+        probe: Reports on the machine.
+        say: Prints one line about the wait.
+        clock: Returns the time the wait is timed by; tests replace it.
+        sleep: Waits between two looks; tests replace it.
+
+    Returns:
+        The refusal, or None once the address is there.
+    """
     address = config.listen.address
     minutes = config.listen.address_wait_min
 
     def present() -> bool:
+        """Return whether the listen address is on an interface now.
+
+        Returns:
+            True when it is.
+        """
         return any(_same(address, item) for item in probe.interface_addresses())
 
     if present():

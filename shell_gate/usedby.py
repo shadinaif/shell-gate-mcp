@@ -13,6 +13,15 @@ class UsedBy:
     """Checks, when a helper is imported, that the running command is in the helper's usage list."""
 
     def __init__(self, file: str) -> None:
+        """Check the running command against the usage list kept beside the helper.
+
+        Args:
+            file: The helper's own `__file__`; its usage list is the `.yaml` file of the same name.
+
+        Raises:
+            UsedByError: When `LAYER_COMMAND` is not set, the usage list cannot be read, or it does not list the
+                command.
+        """
         helper = Path(file)
         listing = helper.with_suffix('.yaml')
         shown = '/'.join(helper.parts[-3:])

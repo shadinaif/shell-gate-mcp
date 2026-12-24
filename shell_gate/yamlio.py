@@ -12,6 +12,11 @@ class YamlError(ValueError):
 
 
 def _loader() -> YAML:
+    """Return a safe YAML 1.2 loader and dumper that refuses duplicate keys.
+
+    Returns:
+        A new `YAML` object.
+    """
     yaml = YAML(typ='safe', pure=True)
     yaml.version = (1, 2)
     yaml.allow_duplicate_keys = False
@@ -19,7 +24,17 @@ def _loader() -> YAML:
 
 
 def loads(text: str | bytes) -> Any:
-    """Load YAML 1.2 text, where only `true` and `false` are booleans."""
+    """Load YAML 1.2 text, where only `true` and `false` are booleans.
+
+    Args:
+        text: The YAML document, as text or as UTF-8 bytes.
+
+    Returns:
+        The data: dicts, lists, text, numbers, booleans and None.
+
+    Raises:
+        YamlError: When the text is not UTF-8 or not valid YAML.
+    """
     if isinstance(text, bytes):
         try:
             text = text.decode('utf-8')
@@ -32,12 +47,30 @@ def loads(text: str | bytes) -> Any:
 
 
 def load_file(path: Path) -> Any:
-    """Load a YAML file."""
+    """Load a YAML file.
+
+    Args:
+        path: The file to read.
+
+    Returns:
+        The data: dicts, lists, text, numbers, booleans and None.
+
+    Raises:
+        OSError: When the file cannot be read.
+        YamlError: When it is not UTF-8 or not valid YAML.
+    """
     return loads(path.read_bytes())
 
 
 def dumps(data: Any) -> str:
-    """Write data as YAML."""
+    """Write data as YAML.
+
+    Args:
+        data: The value to write, made of dicts, lists, text, numbers, booleans and None.
+
+    Returns:
+        The YAML text.
+    """
     yaml = YAML(typ='safe', pure=True)
     yaml.default_flow_style = False
     stream = io.StringIO()

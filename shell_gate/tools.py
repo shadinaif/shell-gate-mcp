@@ -26,6 +26,16 @@ INSTRUCTIONS = (
 
 
 def _int(description: str, minimum: int, maximum: int | None = None) -> dict[str, Any]:
+    """Return the schema of a whole-number argument.
+
+    Args:
+        description: What the argument is, as the client reads it.
+        minimum: The smallest value allowed.
+        maximum: The largest value allowed; None sets no top.
+
+    Returns:
+        The schema.
+    """
     schema: dict[str, Any] = {'type': 'integer', 'description': description, 'minimum': minimum}
     if maximum is not None:
         schema['maximum'] = maximum
@@ -33,10 +43,27 @@ def _int(description: str, minimum: int, maximum: int | None = None) -> dict[str
 
 
 def _text(description: str) -> dict[str, Any]:
+    """Return the schema of a text argument.
+
+    Args:
+        description: What the argument is, as the client reads it.
+
+    Returns:
+        The schema.
+    """
     return {'type': 'string', 'description': description}
 
 
 def _schema(properties: dict[str, Any], required: tuple[str, ...] = ()) -> dict[str, Any]:
+    """Return a tool's input schema, which refuses arguments it does not name.
+
+    Args:
+        properties: The schema of each argument, by name.
+        required: The arguments that must be given.
+
+    Returns:
+        The schema.
+    """
     schema: dict[str, Any] = {'type': 'object', 'additionalProperties': False, 'properties': properties}
     if required:
         schema['required'] = list(required)
@@ -142,6 +169,16 @@ RANGES = {
 
 
 def _number_errors(tool: str, key: str, value: Any) -> list[str]:
+    """Return what is wrong with a whole-number argument, if anything.
+
+    Args:
+        tool: The tool called, which some messages name.
+        key: The argument name, which sets the range allowed.
+        value: The value given.
+
+    Returns:
+        The error, or none when the value is good.
+    """
     if not isinstance(value, int) or isinstance(value, bool):
         return [f'{key} must be a whole number']
     if key == 'since_m':
@@ -155,7 +192,15 @@ def _number_errors(tool: str, key: str, value: Any) -> list[str]:
 
 
 def check_call(tool: str, arguments: Any) -> list[str]:
-    """Return every mistake in a tool's own arguments, in the layer's words."""
+    """Return every mistake in a tool's own arguments, in the layer's words.
+
+    Args:
+        tool: The tool called; it must be one the server lists.
+        arguments: The arguments as the client sent them.
+
+    Returns:
+        At most 10 errors; none when the arguments are good.
+    """
     if not isinstance(arguments, dict):
         return ['arguments must be an object']
     schema = SPECS[tool][1]
@@ -192,6 +237,14 @@ def check_call(tool: str, arguments: Any) -> list[str]:
 
 
 def _args_error(value: Any) -> str:
+    """Return why `args` is refused when it is not an object.
+
+    Args:
+        value: The `args` value given.
+
+    Returns:
+        The error.
+    """
     if isinstance(value, str):
         try:
             if isinstance(json.loads(value), dict):
@@ -202,6 +255,17 @@ def _args_error(value: Any) -> str:
 
 
 async def _dispatch(gate: Gate, token: str, tool: str, arguments: dict[str, Any]) -> dict[str, Any]:
+    """Run a tool whose arguments passed the check, and return its answer.
+
+    Args:
+        gate: The gate that runs the calls.
+        token: The name of the token the call came with.
+        tool: The tool called.
+        arguments: The checked arguments.
+
+    Returns:
+        The tool's answer.
+    """
     if tool == 'list_packs':
         return gate.list_packs()
     if tool == 'list_commands':
@@ -224,7 +288,20 @@ async def _dispatch(gate: Gate, token: str, tool: str, arguments: dict[str, Any]
 
 
 async def call_tool(gate: Gate, token: str, tool: str, arguments: Any) -> tuple[bool, str]:
-    """Run a tool and return whether it was an error, and its one text block of compact JSON."""
+    """Run a tool and return whether it was an error, and its one text block of compact JSON.
+
+    Args:
+        gate: The gate that runs the calls.
+        token: The name of the token the call came with.
+        tool: The tool called.
+        arguments: The arguments as the client sent them, not yet checked.
+
+    Returns:
+        Whether the answer is an error, and the answer as compact JSON.
+
+    Raises:
+        ValueError: When the tool is not one the server lists.
+    """
     if tool not in SPECS:
         raise ValueError(f'unknown tool {tool}')
     errors = check_call(tool, arguments)

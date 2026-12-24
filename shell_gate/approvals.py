@@ -30,7 +30,11 @@ class Adapter(Protocol):
         """Return the IDs of the people allowed to answer."""
 
     def attach(self, hub: 'Hub') -> None:
-        """Remember the hub answers go to."""
+        """Remember the hub answers go to.
+
+        Args:
+            hub: The hub that takes the answers.
+        """
 
     async def start(self) -> None:
         """Start reading the channel."""
@@ -39,13 +43,35 @@ class Adapter(Protocol):
         """Stop reading the channel."""
 
     async def post(self, job_id: str, text: str, approve: bool) -> Any:
-        """Post a request and return a handle to its message."""
+        """Post a request and return a handle to its message.
+
+        Args:
+            job_id: The job asking for approval; the buttons carry it.
+            text: The request as people read it.
+            approve: Whether to show Approve; Reject is always shown.
+
+        Returns:
+            The handle `edit` takes.
+        """
 
     async def edit(self, handle: Any, text: str) -> None:
-        """Edit a request's message, removing its buttons."""
+        """Edit a request's message, removing its buttons.
+
+        Args:
+            handle: The handle `post` returned.
+            text: The new text.
+        """
 
 
 def _value(value: Any) -> tuple[str, bool]:
+    """Return an argument value as a message shows it, escaped and cut, and whether it was cut.
+
+    Args:
+        value: The argument value.
+
+    Returns:
+        The value as shown, and whether it was cut.
+    """
     text = value if isinstance(value, str) else compact(value)
     if len(text) <= VALUE_CUT:
         return escape(text), False
@@ -53,7 +79,15 @@ def _value(value: Any) -> tuple[str, bool]:
 
 
 def render(job: Job, limit: int) -> tuple[str, bool]:
-    """Return a request's message, escaped and cut to fit, and whether it may be approved in the channel."""
+    """Return a request's message, escaped and cut to fit, and whether it may be approved in the channel.
+
+    Args:
+        job: The job waiting for approval.
+        limit: The most characters the channel's messages hold.
+
+    Returns:
+        The message, and False when part of it was cut, so it may only be rejected there.
+    """
     state = job.state
     lines = [f'shell-gate: approval needed for {state.id}', f'from {state.token}', f'command: {state.cmd}',
              f'target: {state.target_name}', 'args:']
@@ -77,7 +111,14 @@ def render(job: Job, limit: int) -> tuple[str, bool]:
 
 
 def status_line(job: Job) -> str:
-    """Return the line every message about a decided job is edited to show."""
+    """Return the line every message about a decided job is edited to show.
+
+    Args:
+        job: The decided job.
+
+    Returns:
+        Who decided and where, or how the job ended.
+    """
     state = job.state
     approval = state.approval or {}
     when = utc_stamp(approval.get('time') or state.ended or time.time())
@@ -109,6 +150,13 @@ class Hub:  # pylint: disable=too-many-instance-attributes
     """Sends requests to every channel, checks every answer, and keeps every message in step."""
 
     def __init__(self, *, audit: AuditLog, gate: Any, clock: Callable[[], float] = time.time) -> None:
+        """Start with no channel; `apply` gives it its channels.
+
+        Args:
+            audit: The audit log every request, answer and refusal goes to.
+            gate: The gate that decides a job once an answer holds.
+            clock: Returns the time answers and pairing codes are timed by; tests replace it.
+        """
         self.audit = audit
         self.gate = gate
         self.clock = clock
@@ -121,18 +169,34 @@ class Hub:  # pylint: disable=too-many-instance-attributes
         self.pairings: dict[str, _Pairing] = {}
 
     def apply(self, adapters: dict[str, Adapter]) -> None:
-        """Use these channels from now on; a channel removed or moved is never edited or read again."""
+        """Use these channels from now on; a channel removed or moved is never edited or read again.
+
+        Args:
+            adapters: The channels to use, by name.
+        """
         self.adapters = dict(adapters)
         for adapter in adapters.values():
             adapter.attach(self)
 
     def _cap(self, channel: str) -> RefusalCap:
+        """Return the cap on logged ignored answers of a channel, making it on first use.
+
+        Args:
+            channel: The channel name.
+
+        Returns:
+            The channel's cap.
+        """
         if channel not in self.caps:
             self.caps[channel] = RefusalCap(self.audit, 'answer_ignored', key='user', clock=self.clock)
         return self.caps[channel]
 
     async def announce(self, job: Job) -> None:
-        """Send a request to every channel, logging where it went and every channel that could not be reached."""
+        """Send a request to every channel, logging where it went and every channel that could not be reached.
+
+        Args:
+            job: The job waiting for approval.
+        """
         sent = []
         for name, adapter in self.adapters.items():
             text, approvable = render(job, adapter.limit)
@@ -148,7 +212,11 @@ class Hub:  # pylint: disable=too-many-instance-attributes
             self.audit.try_write('sent', job=job.state.id, channels=sent)
 
     async def settle(self, job: Job) -> None:
-        """Edit every message about a decided job on the channels it went to, unless they were removed or moved."""
+        """Edit every message about a decided job on the channels it went to, unless they were removed or moved.
+
+        Args:
+            job: The decided job.
+        """
         line = status_line(job)
         for post in self.posts.pop(job.state.id, []):
             adapter = self.adapters.get(post.channel)
@@ -161,7 +229,17 @@ class Hub:  # pylint: disable=too-many-instance-attributes
 
     async def answer(self, channel: str, *, user_id: str, user_name: str, job_id: str, approve: bool,
                      reason: str | None, reply: Callable[[str], Any]) -> None:
-        """Check an answer from a channel, and decide the job when it holds."""
+        """Check an answer from a channel, and decide the job when it holds.
+
+        Args:
+            channel: The channel the answer came from.
+            user_id: The sender's ID in that channel, checked against its allowed users.
+            user_name: The sender's name, for the audit log and the edited messages.
+            job_id: The job answered.
+            approve: Whether the answer approves; else it rejects.
+            reason: Why the job was rejected, for the agent; None when no reason was given.
+            reply: Answers the sender in the channel, with a function or a coroutine function.
+        """
         adapter = self.adapters.get(channel)
         if adapter is None:
             return
@@ -187,7 +265,12 @@ class Hub:  # pylint: disable=too-many-instance-attributes
         await _call(reply, outcome)
 
     def dropped(self, channel: str, sender: str) -> None:
-        """Count a message from outside a channel's configured chat; nothing else is done with it."""
+        """Count a message from outside a channel's configured chat; nothing else is done with it.
+
+        Args:
+            channel: The channel name.
+            sender: The sender's ID.
+        """
         if self.hour_start is None:
             self.hour_start = self.clock()
         self.dropped_count[channel] = self.dropped_count.get(channel, 0) + 1
@@ -204,14 +287,29 @@ class Hub:  # pylint: disable=too-many-instance-attributes
             self.dropped_count, self.dropped_senders, self.hour_start = {}, {}, None
 
     def start_pairing(self) -> str:
-        """Start a `whoami` run and return its code, which works once, for 5 minutes."""
+        """Start a `whoami` run and return its code, which works once, for 5 minutes.
+
+        Returns:
+            The code, as `XXXX-XXXX`.
+        """
         code = ''.join(secrets.choice(CODE_LETTERS) for _ in range(8))
         shown = f'{code[:4]}-{code[4:]}'
         self.pairings[code] = _Pairing(code=code, expires=self.clock() + PAIRING_S)
         return shown
 
     def pairing(self, text: str, user: str, chat: str | None, user_id: str, chat_id: str | None) -> bool:
-        """Take a `/start` message holding a waiting run's code; return whether it was one."""
+        """Take a `/start` message holding a waiting run's code; return whether it was one.
+
+        Args:
+            text: The message's text.
+            user: The sender, as `ID  Name (@username)`.
+            chat: The group, as `ID  Title`, when the message came from one; None otherwise.
+            user_id: The sender's ID, for the audit log.
+            chat_id: The chat's ID, for the audit log; None when there is none.
+
+        Returns:
+            True when the message held a live code, which it then uses up.
+        """
         words = text.split()
         if len(words) != 2 or not words[0].split('@')[0] == '/start':
             return False
@@ -223,7 +321,19 @@ class Hub:  # pylint: disable=too-many-instance-attributes
         return True
 
     async def wait_pairing(self, code: str, timeout_s: float) -> dict[str, Any]:
-        """Wait for the message holding a code, and return who sent it, and from which group."""
+        """Wait for the message holding a code, and return who sent it, and from which group.
+
+        Args:
+            code: The code `whoami` printed, with or without its dash.
+            timeout_s: Seconds to wait this time; the code lives on until it expires.
+
+        Returns:
+            The sender as `ID  Name (@username)`, and the group as `ID  Title`, or None for a private chat.
+
+        Raises:
+            LookupError: When the code is unknown, used or expired.
+            TimeoutError: When no message holds it within `timeout_s`.
+        """
         key = code.replace('-', '').upper()
         found = self.pairings.get(key)
         if found is None or self.clock() > found.expires:
@@ -237,6 +347,12 @@ class Hub:  # pylint: disable=too-many-instance-attributes
 
 
 async def _call(reply: Callable[[str], Any], text: str) -> None:
+    """Send a reply, whether the channel answers with a function or a coroutine function.
+
+    Args:
+        reply: Answers the sender in the channel.
+        text: The reply.
+    """
     result = reply(text)
     if inspect.isawaitable(result):
         await result

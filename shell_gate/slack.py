@@ -7,6 +7,14 @@ from shell_gate.config import SlackChannel
 
 
 def _section(text: str) -> dict[str, Any]:
+    """Return a Block Kit section of plain text, with no emoji shortcodes turned into pictures.
+
+    Args:
+        text: The text of the section.
+
+    Returns:
+        The section block.
+    """
     return {'type': 'section', 'text': {'type': 'plain_text', 'text': text, 'emoji': False}}
 
 
@@ -18,6 +26,13 @@ class Slack:
     limit = 3000
 
     def __init__(self, channel: SlackChannel, web: Any = None, socket: Any = None) -> None:
+        """Set up the channel; nothing connects until `start`.
+
+        Args:
+            channel: The channel's settings from `config.yaml`.
+            web: The Slack Web API client; None makes one from the bot token.
+            socket: The Socket Mode client; None until `start` connects.
+        """
         self.channel = channel
         if web is None:
             from slack_sdk.web.async_client import AsyncWebClient  # pylint: disable=import-outside-toplevel
@@ -34,7 +49,11 @@ class Slack:
         return self.channel.allowed_users
 
     def attach(self, hub: Hub) -> None:
-        """Remember the hub answers go to."""
+        """Remember the hub answers go to.
+
+        Args:
+            hub: The hub that takes the answers.
+        """
         self.hub = hub
 
     async def start(self) -> None:  # pragma: no cover - needs Slack's own servers
@@ -44,6 +63,12 @@ class Slack:
         client = SocketModeClient(app_token=self.channel.app_token, web_client=self.web)
 
         async def listener(socket_client: Any, request: Any) -> None:
+            """Acknowledge one Socket Mode request and pass on what it holds.
+
+            Args:
+                socket_client: The Socket Mode client the request came through.
+                request: The request: an interaction, or an event such as a message.
+            """
             await socket_client.send_socket_mode_response(SocketModeResponse(envelope_id=request.envelope_id))
             if request.type == 'interactive':
                 await self.handle(request.payload)
@@ -62,7 +87,16 @@ class Slack:
             await self.socket.close()
 
     async def post(self, job_id: str, text: str, approve: bool) -> tuple[str, str]:
-        """Post a request as plain text, with Reject, and Approve when it may be approved here."""
+        """Post a request as plain text, with Reject, and Approve when it may be approved here.
+
+        Args:
+            job_id: The job asking for approval; the buttons carry it.
+            text: The request as people read it.
+            approve: Whether to show Approve; Reject is always shown.
+
+        Returns:
+            The message's channel ID and timestamp, which `edit` takes.
+        """
         buttons = [{'type': 'button', 'action_id': 'approve', 'value': job_id, 'style': 'primary',
                     'text': {'type': 'plain_text', 'text': 'Approve'}}] if approve else []
         buttons.append({'type': 'button', 'action_id': 'reject', 'value': job_id, 'style': 'danger',
@@ -74,19 +108,41 @@ class Slack:
         return str(sent['channel']), str(sent['ts'])
 
     async def edit(self, handle: tuple[str, str], text: str) -> None:
-        """Edit a request's message and remove its buttons."""
+        """Edit a request's message and remove its buttons.
+
+        Args:
+            handle: The message's channel ID and timestamp, as `post` returned them.
+            text: The new text.
+        """
         channel, ts = handle
         await self.web.api_call('chat.update', json={'channel': channel, 'ts': ts, 'text': text,
                                                      'blocks': [_section(text[:self.limit])]})
 
     def _reply(self, user: str) -> Any:
+        """Return a function that answers a person with a message only they see.
+
+        Args:
+            user: The person's member ID.
+
+        Returns:
+            A coroutine function that sends one message to the person.
+        """
         async def reply(text: str) -> None:
+            """Send the message.
+
+            Args:
+                text: The message.
+            """
             await self.web.api_call('chat.postEphemeral', json={'channel': self.channel.channel, 'user': user,
                                                                 'text': text})
         return reply
 
     async def handle(self, payload: dict[str, Any]) -> None:
-        """Take one interaction: a button press in the configured channel, or the reason typed for a rejection."""
+        """Take one interaction: a button press in the configured channel, or the reason typed for a rejection.
+
+        Args:
+            payload: The interaction's payload, as Slack sent it.
+        """
         hub = self.hub
         assert hub is not None
         user = payload.get('user', {})
@@ -111,6 +167,12 @@ class Slack:
                              approve=False, reason=reason, reply=self._reply(user_id))
 
     async def _ask_reason(self, payload: dict[str, Any], job_id: str) -> None:
+        """Open a form that asks for the reason of a rejection.
+
+        Args:
+            payload: The Reject press, whose trigger ID opens the form.
+            job_id: The job being rejected; the form carries it.
+        """
         await self.web.api_call('views.open', json={'trigger_id': payload.get('trigger_id'), 'view': {
             'type': 'modal', 'callback_id': 'reject', 'private_metadata': job_id,
             'title': {'type': 'plain_text', 'text': 'Reject'},

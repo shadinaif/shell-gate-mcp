@@ -17,12 +17,29 @@ class TelegramApi:
     """The Bot API over HTTPS."""
 
     def __init__(self, token: str, client: Any = None) -> None:
+        """Use the Bot API of one bot.
+
+        Args:
+            token: The bot's token.
+            client: The HTTP client; None makes one whose timeout outlasts a long poll.
+        """
         import httpx  # pylint: disable=import-outside-toplevel
         self.base = f'https://api.telegram.org/bot{token}/'
         self.client = client or httpx.AsyncClient(timeout=POLL_S + 15)
 
     async def call(self, method: str, **params: Any) -> Any:
-        """Call a Bot API method and return its result, raising with the API's own description."""
+        """Call a Bot API method and return its result, raising with the API's own description.
+
+        Args:
+            method: The Bot API method.
+            **params: The method's parameters, sent as JSON.
+
+        Returns:
+            The method's `result`.
+
+        Raises:
+            RuntimeError: When the API refuses the call, with its description.
+        """
         response = await self.client.post(self.base + method, json=params)
         data = response.json()
         if not data.get('ok'):
@@ -31,14 +48,28 @@ class TelegramApi:
 
 
 def person(sender: dict[str, Any]) -> str:
-    """Return a sender as `ID  Name (@username)`, for a person to check it is them."""
+    """Return a sender as `ID  Name (@username)`, for a person to check it is them.
+
+    Args:
+        sender: The `from` of a message or button press.
+
+    Returns:
+        The ID, the name, and the username when there is one.
+    """
     name = ' '.join(part for part in (sender.get('first_name'), sender.get('last_name')) if part)
     username = f" (@{sender['username']})" if sender.get('username') else ''
     return f"{sender.get('id')}  {name}{username}".rstrip()
 
 
 def group_of(chat: dict[str, Any]) -> str | None:
-    """Return a group's ID and title, when a message came from one."""
+    """Return a group's ID and title, when a message came from one.
+
+    Args:
+        chat: The `chat` of a message.
+
+    Returns:
+        The ID and title of a group or supergroup, or None for a private chat.
+    """
     if chat.get('type') in ('group', 'supergroup'):
         return f"{chat.get('id')}  {chat.get('title', '')}".rstrip()
     return None
@@ -52,6 +83,12 @@ class Telegram:
     limit = 4096
 
     def __init__(self, channel: TelegramChannel, api: Any = None) -> None:
+        """Set up the channel; nothing is read until it starts.
+
+        Args:
+            channel: The channel's settings from `config.yaml`.
+            api: The Bot API client; None makes one from the bot token.
+        """
         self.channel = channel
         self.api = api or TelegramApi(channel.bot_token)
         self.identity = hashlib.sha256(f'{channel.bot_token}\n{channel.chat_id}'.encode()).hexdigest()
@@ -65,7 +102,11 @@ class Telegram:
         return tuple(str(user) for user in self.channel.allowed_users)
 
     def attach(self, hub: Hub) -> None:
-        """Remember the hub answers go to."""
+        """Remember the hub answers go to.
+
+        Args:
+            hub: The hub that takes the answers.
+        """
         self.hub = hub
 
     async def start(self) -> None:
@@ -98,7 +139,16 @@ class Telegram:
                 await self.handle(update)
 
     async def post(self, job_id: str, text: str, approve: bool) -> tuple[int, int]:
-        """Post a request as plain text, with Reject, and Approve when it may be approved here."""
+        """Post a request as plain text, with Reject, and Approve when it may be approved here.
+
+        Args:
+            job_id: The job asking for approval; the buttons carry it.
+            text: The request as people read it.
+            approve: Whether to show Approve; Reject is always shown.
+
+        Returns:
+            The message's chat ID and message ID, which `edit` takes.
+        """
         buttons = [{'text': 'Approve', 'callback_data': f'approve:{job_id}'}] if approve else []
         buttons.append({'text': 'Reject', 'callback_data': f'reject:{job_id}'})
         sent = await self.api.call('sendMessage', chat_id=self.channel.chat_id, text=text,
@@ -108,13 +158,22 @@ class Telegram:
         return self.channel.chat_id, message_id
 
     async def edit(self, handle: tuple[int, int], text: str) -> None:
-        """Edit a request's message and remove its buttons."""
+        """Edit a request's message and remove its buttons.
+
+        Args:
+            handle: The message's chat ID and message ID, as `post` returned them.
+            text: The new text.
+        """
         chat_id, message_id = handle
         await self.api.call('editMessageText', chat_id=chat_id, message_id=message_id, text=text[:self.limit],
                             reply_markup={'inline_keyboard': []})
 
     async def handle(self, update: dict[str, Any]) -> None:
-        """Take one update: a button press or a reply in the configured chat, a pairing code, or else drop it."""
+        """Take one update: a button press or a reply in the configured chat, a pairing code, or else drop it.
+
+        Args:
+            update: The update, as `getUpdates` returned it.
+        """
         hub = self.hub
         assert hub is not None
         press = update.get('callback_query')
@@ -127,6 +186,11 @@ class Telegram:
             action, _, job_id = str(press.get('data', '')).partition(':')
 
             async def answer_press(text: str) -> None:
+                """Answer the button press with a short notice only its sender sees.
+
+                Args:
+                    text: The notice, cut to the 200 characters Telegram allows.
+                """
                 await self.api.call('answerCallbackQuery', callback_query_id=press['id'], text=text[:200])
 
             await hub.answer(self.name, user_id=str(sender.get('id')), user_name=person(sender).split('  ', 1)[-1],
@@ -147,6 +211,11 @@ class Telegram:
         replied = (message.get('reply_to_message') or {}).get('message_id')
         if replied in self.messages and text:
             async def answer_reply(words: str) -> None:
+                """Answer the reply with a message in the chat.
+
+                Args:
+                    words: The message.
+                """
                 await self.api.call('sendMessage', chat_id=self.channel.chat_id, text=words,
                                     reply_to_message_id=message.get('message_id'))
 
@@ -156,7 +225,20 @@ class Telegram:
 
 async def whoami_alone(api: Any, say: Callable[[str], Any], clock: Callable[[], float] = time.time,
                        sleep: Callable[[float], Awaitable[None]] = asyncio.sleep) -> dict[str, Any]:
-    """Pair with a code when no running server reads the bot: print the code and links, wait for it, 5 minutes."""
+    """Pair with a code when no running server reads the bot: print the code and links, wait for it, 5 minutes.
+
+    Args:
+        api: The Bot API client.
+        say: Prints one line for the person.
+        clock: Returns the time the 5 minutes count by; tests replace it.
+        sleep: Unused: the long poll does the waiting.
+
+    Returns:
+        The sender as `person` shows them, the group as `group_of` shows it, and their two IDs.
+
+    Raises:
+        TimeoutError: When nobody sends the code within 5 minutes.
+    """
     del sleep
     me = await api.call('getMe')
     code = ''.join(secrets.choice(CODE_LETTERS) for _ in range(8))
@@ -180,7 +262,14 @@ async def whoami_alone(api: Any, say: Callable[[str], Any], clock: Callable[[], 
 
 
 def read_token(raw: bytes) -> str | None:
-    """Return the bot token from a configuration's `telegram` entry, whatever else that entry lacks."""
+    """Return the bot token from a configuration's `telegram` entry, whatever else that entry lacks.
+
+    Args:
+        raw: The bytes of `config.yaml`.
+
+    Returns:
+        The token, or None when the file holds none that can be read.
+    """
     from shell_gate.yamlio import YamlError, loads  # pylint: disable=import-outside-toplevel
     try:
         data = loads(raw)

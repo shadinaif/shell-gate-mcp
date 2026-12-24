@@ -56,6 +56,12 @@ class JobState:  # pylint: disable=too-many-instance-attributes
 
 
 def _write_json(path: Path, data: Any) -> None:
+    """Write a JSON file readable only by its owner, replacing it in one step.
+
+    Args:
+        path: The file to write.
+        data: The value to write.
+    """
     temporary = path.with_name(f'.{path.name}.tmp')
     descriptor = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     with os.fdopen(descriptor, 'w', encoding='utf-8') as handle:
@@ -67,6 +73,12 @@ class Job:
     """One job's folder: `request.json`, `state.json`, `output.jsonl` and `result.json`."""
 
     def __init__(self, folder: Path, state: JobState) -> None:
+        """Take a job folder and index its output lines.
+
+        Args:
+            folder: The job's folder.
+            state: The job's state, as kept in `state.json`.
+        """
         self.folder = folder
         self.state = state
         self.offsets: list[int] = []
@@ -105,7 +117,11 @@ class Job:
         _write_json(self.folder / 'state.json', dataclasses.asdict(self.state))
 
     def append_lines(self, lines: list[tuple[str, str]]) -> None:
-        """Add output lines, numbered on from the last one."""
+        """Add output lines, numbered on from the last one.
+
+        Args:
+            lines: The new lines, each as its stream (`o` or `e`) and its text.
+        """
         if not lines:
             return
         position = self.output.stat().st_size if self.output.exists() else 0
@@ -125,7 +141,15 @@ class Job:
         self.save()
 
     def read_lines(self, start: int, count: int) -> list[tuple[str, str]]:
-        """Return up to `count` lines from line `start`, numbered from 1."""
+        """Return up to `count` lines from line `start`, numbered from 1.
+
+        Args:
+            start: The first line to return, counted from 1.
+            count: The most lines to return.
+
+        Returns:
+            The lines, each as its stream and its text; none past the last line.
+        """
         if count <= 0 or start > self.state.lines or start < 1:
             return []
         found = []
@@ -138,7 +162,16 @@ class Job:
 
     def finish(self, status: str, *, ended: float, exit_code: int | None = None, signal: str | None = None,
                kill_confirmed: bool | None = None, reason: str = '') -> None:
-        """Set a final state and write `result.json`, which repeats any approval decision."""
+        """Set a final state and write `result.json`, which repeats any approval decision.
+
+        Args:
+            status: The final status, one of the final job states.
+            ended: When the job ended, in seconds since the epoch.
+            exit_code: The command's exit code, when it exited.
+            signal: The signal that ended the command, when one did.
+            kill_confirmed: Whether the command is known to be gone after a kill; None when nothing was killed.
+            reason: Why the job ended this way; an empty reason keeps the one already set.
+        """
         state = self.state
         state.status, state.ended, state.exit_code = status, ended, exit_code
         state.signal, state.kill_confirmed = signal, kill_confirmed
@@ -156,6 +189,11 @@ class JobStore:
     """Every job folder kept, read once at start and kept in memory."""
 
     def __init__(self, folder: Path) -> None:
+        """Read every job folder kept, making the folder first if it is missing.
+
+        Args:
+            folder: The folder the job folders sit in.
+        """
         self.folder = folder
         folder.mkdir(mode=0o700, parents=True, exist_ok=True)
         self.jobs: dict[str, Job] = {}
@@ -169,7 +207,15 @@ class JobStore:
             self.jobs[state.id] = Job(path, state)
 
     def create(self, state: JobState, *, request: Any) -> Job:
-        """Make a job's folder with its request and state."""
+        """Make a job's folder with its request and state.
+
+        Args:
+            state: The new job's state, whose ID names its folder.
+            request: The call as it came, kept in `request.json`.
+
+        Returns:
+            The new job.
+        """
         path = self.folder / state.id
         path.mkdir(mode=0o700)
         _write_json(path / 'request.json', request)
@@ -179,31 +225,72 @@ class JobStore:
         return job
 
     def get(self, job_id: str) -> Job | None:
-        """Return a job by its id."""
+        """Return a job by its id.
+
+        Args:
+            job_id: The job's ID.
+
+        Returns:
+            The job, or None when there is no such job.
+        """
         return self.jobs.get(job_id)
 
     def load_all(self) -> list[Job]:
-        """Return every job kept."""
+        """Return every job kept.
+
+        Returns:
+            The jobs.
+        """
         return list(self.jobs.values())
 
     def of_token(self, token: str) -> list[Job]:
-        """Return a token name's jobs, newest first."""
+        """Return a token name's jobs, newest first.
+
+        Args:
+            token: The token name.
+
+        Returns:
+            The jobs, newest first.
+        """
         return sorted((job for job in self.jobs.values() if job.state.token == token),
                       key=lambda job: job.state.requested, reverse=True)
 
     def active_count(self, token: str) -> int:
-        """Return how many of a token name's jobs run or wait for approval."""
+        """Return how many of a token name's jobs run or wait for approval.
+
+        Args:
+            token: The token name.
+
+        Returns:
+            How many.
+        """
         return sum(1 for job in self.jobs.values() if job.state.token == token and job.state.status in ACTIVE)
 
     def by_key(self, token: str, key: str) -> Job | None:
-        """Return the job a token name's request key holds."""
+        """Return the job a token name's request key holds.
+
+        Args:
+            token: The token name.
+            key: The request key.
+
+        Returns:
+            The job, or None when the key holds none.
+        """
         for job in self.jobs.values():
             if job.state.token == token and job.state.request_key == key:
                 return job
         return None
 
     def remove_finished(self, days: int, now: float) -> int:
-        """Remove the folders of jobs that ended more than `days` ago, and return how many."""
+        """Remove the folders of jobs that ended more than `days` ago, and return how many.
+
+        Args:
+            days: How many days a finished job is kept.
+            now: The time now, in seconds since the epoch.
+
+        Returns:
+            How many job folders were removed.
+        """
         removed = 0
         for job in list(self.jobs.values()):
             state = job.state
