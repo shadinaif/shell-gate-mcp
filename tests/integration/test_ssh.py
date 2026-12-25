@@ -6,7 +6,7 @@ import subprocess
 import pytest
 
 from shell_gate import gate as gate_module
-from shell_gate.admin import jump_init, jump_test, reach_all, scan_host_key, target_add, target_test
+from shell_gate.cli.admin import jump_init, jump_test, reach_all, scan_host_key, target_add, target_test
 from shell_gate.config import parse_config
 from tests.helpers import USER, Call, events
 

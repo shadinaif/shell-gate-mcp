@@ -10,7 +10,8 @@ The work follows test-driven development: every test was written first, against 
 
 - **Decision:** `tests/unit/` holds the unit tests and `tests/integration/` the integration tests. A unit test runs in the test's own process with fakes in place of everything outside it: the fake runner records every channel the layer would open and answers with wrapper frames, a fake clock stands in for time, a fake system probe for the machine's users, `sudo`, `bash` and interfaces, and fake Telegram and Slack services for the channels. No unit test needs a privilege on the system. An integration test runs the real thing: the real wrapper on real targets, a real OpenSSH server, `sudo` to a separate user, real git, and the server as `shell-gate serve`. Every integration test is marked `integration`.
 - **Why:** the unit tests must run anywhere, with no privilege, fast, on Linux and macOS alike; what needs a real target is proved once, against each protocol's wrapper.
-- **How they run:** `tox` runs both, with the `tox.ini` of [tool-settings.md](../architecture/tool-settings.md) unchanged, and holds them to 100% coverage together. `tox -e py312 -- tests/unit --cov-fail-under=0` runs the unit tests alone.
+- **How they run:** `tox` runs both, as the `tox.ini` of [tool-settings.md](../architecture/tool-settings.md) has it, and holds them to 100% coverage together. Two environments outside `envlist` run one half alone, on Python 3.12, with no coverage check: `tox -e unit` and `tox -e integration`. Extra `pytest` arguments go after `--`, as in `tox -e unit -- -k gate`.
+- **Why the extra environments:** a developer sometimes needs to see one half on its own, such as the unit tests in about a minute rather than the whole run in seven. Neither half covers every line alone, so a coverage check on either would always fail; the check stays on the full run.
 
 ### T2. The integration tests start their own `sshd` rather than a container
 
@@ -116,6 +117,11 @@ The rules for this phase allowed changing a test only when the test itself was w
 - **Decision:** a branch no input can reach is removed rather than tested through a fake: the second trim of an answer after its exact size estimate; a follow loop's check for an `ended` outcome on a job still open; a frame branch after every other kind is handled; a JSON value of a type JSON does not have; a path fallback for a certificate always inside the instance; two configuration readers nothing called; an optional `minimum` every tool field sets; and a check that a follow's channel is still its own, with one follow per job. One loop that always stops early is marked `pragma: no branch`, with its reason.
 - **Trade-off accepted:** in the tests, lines that run only when a test fails, a race is lost, or the machine lacks the test user, `systemctl` or a test helper's set-up, are marked `pragma: no cover` with their reason, as is a function that runs in a new process before it starts, where coverage cannot see.
 
+### C11. The package is grouped by the part of the system each module serves
+
+- **Decision:** `shell_gate/` keeps at its top the modules that several parts share, and four subpackages hold the rest: `cli/` the `shell-gate` command line and the commands it runs on the gate machine, `server/` the MCP server with its tools, client tokens and control socket, `approvals/` the hub and the Slack and Telegram channels, and `packs/` the command tree, the argument schemas and the validators. The module that opens a channel to a target is `transport.py`, and the checks in front of the MCP SDK are `server/front.py`. `usedby.py` stays at the top, since every pack imports its guard as `shell_gate.usedby`. Files that are not Python, such as the wrapper's `wrapper.sh`, live in `resources/`. `tests/unit/` mirrors the subpackages.
+- **Why:** in one flat folder of 32 modules, nothing showed which belonged together; `channels.py` and the approval channels used one word for two different things, and `serve.py` and `server.py` differed by one letter.
+
 ### T11. Tests corrected while adding the coverage tests
 
 - **The session-killing launcher in the SSH tests** looked for the word `status` in the command line, which holds the wrapper's whole text, so it fired before every channel; it now reads the call's mode.
@@ -126,10 +132,11 @@ The rules for this phase allowed changing a test only when the test itself was w
 ### T10. Coverage counts the server processes the tests start
 
 - **Decision:** `[tool.coverage.run]` sets `sigterm = true` and `branch = true` beside `patch = ["subprocess"]`, so a server process a test stops with `TERM` saves its data, with branches, like the test process itself.
-- **Why:** without them, `serve.py` and most of `cli.py` showed as never run, though the integration tests run them in processes of their own.
+- **Why:** without them, `server/serve.py` and most of `cli/main.py` showed as never run, though the integration tests run them in processes of their own.
 
 ## Proposed architecture updates
 
 - **A1. testing.md, "A real OpenSSH server in a container":** describe the integration tests' SSH target as a throwaway `sshd` the tests start as their own user on a spare port, on Linux as on macOS, as decision T2 records; and update decision 138 to match.
 - **A2. testing.md, the release check on Linux:** the scripted client reaches the server over the runner's own network address rather than from a VM, as decision T8 records.
 - **A3. testing.md, cases that need root:** say that a clock step, a reboot, a time zone change and `KillUserProcesses=yes` are shown as the wrapper sees them, as decision T5 records.
+- **A4. tool-settings.md, `tox.ini`:** add the `unit` and `integration` environments outside `envlist`, which run one half of the tests alone with no coverage check, as decision T1 records.

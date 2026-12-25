@@ -32,7 +32,7 @@ slack = [
 ]
 
 [project.scripts]
-shell-gate = "shell_gate.cli:main"
+shell-gate = "shell_gate.cli.main:main"
 
 [dependency-groups]
 test = [

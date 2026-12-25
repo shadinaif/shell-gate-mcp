@@ -8,7 +8,7 @@ from shell_gate.audit import AuditLog
 from shell_gate.config import parse_config
 from shell_gate.gate import CallError, Gate
 from shell_gate.jobs import JobState, JobStore
-from shell_gate.packs import find_command
+from shell_gate.packs.catalog import find_command
 from shell_gate.runner import Runner
 from tests.helpers import HOME, USER, data, exit_frame, out, proc, started
 

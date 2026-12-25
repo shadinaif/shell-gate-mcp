@@ -6,9 +6,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from shell_gate.schema import compact
+from shell_gate.packs.schema import compact
 
-WRAPPER = (Path(__file__).parent / 'wrapper.sh').read_text()
+WRAPPER = (Path(__file__).parent / 'resources' / 'wrapper.sh').read_text()
 BASH_CANDIDATES = ('/opt/homebrew/bin/bash', '/usr/local/bin/bash', '/usr/bin/bash', '/bin/bash')
 FINDER = (
     "found=''; "

@@ -4,7 +4,7 @@ import base64
 import hashlib
 
 from shell_gate.hostkeys import fingerprint, pinned_keys, replace_keys
-from tests.unit.test_admin import HOST_KEY
+from tests.unit.cli.test_admin import HOST_KEY
 
 
 def test_a_key_that_is_not_base64_still_gets_a_fingerprint():

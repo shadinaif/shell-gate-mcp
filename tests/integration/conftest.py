@@ -10,13 +10,13 @@ from pathlib import Path
 
 import pytest
 
-from shell_gate.admin import target_init
 from shell_gate.audit import AuditLog
-from shell_gate.channels import SubprocessLauncher
+from shell_gate.cli.admin import target_init
 from shell_gate.config import parse_config
 from shell_gate.gate import Gate
 from shell_gate.jobs import JobStore
 from shell_gate.runner import Runner
+from shell_gate.transport import SubprocessLauncher
 from tests.helpers import UNREACHABLE, USER, Call, FakeProc, Setup, base_config
 from tests.integration.sshd import Sshd
 

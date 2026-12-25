@@ -9,11 +9,11 @@ from pathlib import Path
 from typing import Any
 
 from shell_gate.audit import AuditLog
-from shell_gate.channels import Launcher, Proc, describe_failure, needs_scope, self_argv, ssh_argv
 from shell_gate.config import Config, SshTarget, Target
 from shell_gate.jobs import FINAL, Job, JobStore
-from shell_gate.packs import Command
+from shell_gate.packs.catalog import Command
 from shell_gate.paths import InstancePaths, home_of
+from shell_gate.transport import Launcher, Proc, describe_failure, needs_scope, self_argv, ssh_argv
 from shell_gate.wrapper import ExitRecord, Frame, OutputAssembler, WrapperCall, fill_exec, read_frames
 
 NOT_STARTED = 'the connection broke before the command started'

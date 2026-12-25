@@ -12,7 +12,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable
 
-from shell_gate.packs import pack_hash
+from shell_gate.packs.catalog import pack_hash
 from shell_gate.paths import InstancePaths
 
 FIXTURES = Path(__file__).parent / 'fixtures'

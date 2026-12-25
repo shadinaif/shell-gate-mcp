@@ -19,7 +19,7 @@ from cryptography import x509
 
 from shell_gate.config import Config, ConfigError, SelfTarget, SshTarget, parse_config
 from shell_gate.hostkeys import pinned_keys
-from shell_gate.packs import installed, tree_problems
+from shell_gate.packs.catalog import installed, tree_problems
 from shell_gate.paths import InstancePaths, home_of, owner_only
 from shell_gate.wrapper import BASH_CANDIDATES
 from shell_gate.yamlio import YamlError, loads

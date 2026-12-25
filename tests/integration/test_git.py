@@ -6,9 +6,9 @@ import subprocess
 import pytest
 
 from shell_gate.audit import AuditLog
+from shell_gate.cli.packadmin import PackAdminError, install
 from shell_gate.config import parse_config
-from shell_gate.packadmin import PackAdminError, install
-from shell_gate.packs import pack_hash, read_lock
+from shell_gate.packs.catalog import pack_hash, read_lock
 from shell_gate.startup import SystemProbe
 from tests.helpers import PACK_REPO, USER, Setup, events
 

@@ -13,11 +13,11 @@ from shell_gate.hostkeys import fingerprint, pinned_keys
 from shell_gate.jobs import ACTIVE, FINAL, Job, JobState, JobStore
 from shell_gate.names import command_name_problem, new_job_id, request_key_problem
 from shell_gate.output import read_page, read_tail, search, tail_block
-from shell_gate.packs import Lookup, find_command, installed, list_packs, pack_commands
+from shell_gate.packs.catalog import Lookup, find_command, installed, list_packs, pack_commands
+from shell_gate.packs.schema import ArgsValidator, args_size_problem, bad_characters, canonical, compact
+from shell_gate.packs.validators import run_validator
 from shell_gate.paths import InstancePaths
 from shell_gate.runner import Runner
-from shell_gate.schema import ArgsValidator, args_size_problem, bad_characters, canonical, compact
-from shell_gate.validators import run_validator
 
 BUDGET_S = 30.0
 HINT = ('shell-gate runs only named commands from installed packs, on the targets set up for them; anything else '
