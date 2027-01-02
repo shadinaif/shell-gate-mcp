@@ -1,5 +1,8 @@
 # shell-gate-mcp
 
+> [!NOTE]
+> Work in progress: the first release is being built and will be released soon. It is not ready to use yet.
+
 **A gate, not a shell: your AI agent runs only the commands you defined, with keys it never sees.**
 
 An MCP server that lets an AI agent run commands on your servers without ever holding SSH access to them. It follows the MCP specification over Streamable HTTP, and nothing in what it tells the agent is written for one client. No particular client is promised to work: clients differ in ways no server controls.
@@ -10,7 +13,7 @@ The commands are yours to define, for any server you can reach over SSH, in comm
 
 ## Status
 
-Planning. The first release will run on Linux and macOS. There is no code yet: the repository holds the architecture docs that the code will be built from.
+The first release is being built from the architecture docs, for Linux and macOS, one piece at a time.
 
 ## Documentation
 
